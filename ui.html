@@ -1351,7 +1351,10 @@ async function openAccountModal(onAuthed) {
       area.innerHTML = `
         <div style="font-size:12px;color:var(--fg);margin-top:4px;">Paste this code on GitHub (already copied):</div>
         <div class="gh-code-box" id="ghUserCode" title="Click to copy">${esc(dev.userCode)}</div>
-        <div style="font-size:11.5px;color:var(--fg-dim);text-align:center;">Waiting for authorization in browser...</div>
+        <div style="font-size:11.5px;color:var(--fg-dim);text-align:center;">
+          Waiting for authorization in browser...
+          <a href="${esc(dev.verificationUri || 'https://github.com/login/device')}" target="_blank" style="color:var(--blue-graph);text-decoration:none;margin-left:4px;">Open GitHub ↗</a>
+        </div>
       `;
       document.getElementById('ghUserCode').onclick = () => {
         navigator.clipboard.writeText(dev.userCode);

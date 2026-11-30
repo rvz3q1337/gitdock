@@ -1158,6 +1158,7 @@ func main() {
 				writeErr(w, errors.New("Could not read one-time code from gh auth login"))
 				return
 			}
+			openBrowserURL("https://github.com/login/device")
 			writeJSON(w, 200, map[string]any{
 				"ok":              true,
 				"mode":            "gh",
