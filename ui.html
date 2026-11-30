@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Source Control</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%233794ff'%3E%3Cpath d='M5 3.25a1.75 1.75 0 1 1-1.5 1.73V11a1.75 1.75 0 1 1-1 0V4.98A1.75 1.75 0 0 1 5 3.25zm6.5 1.5a1.75 1.75 0 1 1-1 0V7a1.5 1.5 0 0 1-1.5 1.5H6.5V7.2a1.75 1.75 0 1 1-1 0V10a.5.5 0 0 0 .5.5h3A2.5 2.5 0 0 0 11.5 8V4.75z'/%3E%3C/svg%3E" />
+<style>
+  @font-face {
+    font-family: "codicon";
+    font-display: block;
+    src: url("/codicon.ttf") format("truetype");
+  }
+  .codicon {
+    font-family: "codicon";
+    font-size: 16px;
+    font-weight: normal;
+    font-style: normal;
+    line-height: 1;
+    display: inline-block;
+    text-decoration: none;
+    text-rendering: auto;
+    text-align: center;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  .codicon-add::before { content: "\ea60"; }
+  .codicon-repo::before { content: "\ea62"; }
+  .codicon-source-control::before { content: "\ea68"; }
+  .codicon-close::before { content: "\ea76"; }
+  .codicon-sync::before { content: "\ea77"; }
+  .codicon-ellipsis::before { content: "\ea7c"; }
+  .codicon-file::before { content: "\ea7b"; }
+  .codicon-history::before { content: "\ea82"; }
+  .codicon-arrow-down::before { content: "\ea9a"; }
+  .codicon-arrow-up::before { content: "\eaa1"; }
+  .codicon-check::before { content: "\eab2"; }
+  .codicon-chevron-down::before { content: "\eab4"; }
+  .codicon-chevron-right::before { content: "\eab6"; }
+  .codicon-cloud-upload::before { content: "\eac3"; }
+  .codicon-discard::before { content: "\eae2"; }
+  .codicon-folder-opened::before { content: "\eaf7"; }
+  .codicon-git-commit::before { content: "\eafc"; }
+  .codicon-refresh::before { content: "\eb37"; }
+  .codicon-remove::before { content: "\eb3b"; }
+  .codicon-cloud::before { content: "\ebaa"; }
+  .codicon-target::before { content: "\ebf8"; }
+  .codicon-git-branch::before { content: "\ec6f"; }
+
+  :root {
+    color-scheme: dark;
+    --bg: #181818;
+    --bg-elev: #1f1f1f;
+    --bg-hover: #2a2d2e;
+    --bg-active: #04395e;
+    --bg-inactive-sel: #37373d;
+    --bg-menu: #252526;
+    --border: #2b2b2b;
+    --border-input: #3c3c3c;
+    --fg: #cccccc;
+    --fg-bright: #ffffff;
+    --fg-dim: #8b8b8b;
+    --accent: #0078d4;
+    --accent-hover: #026ec1;
+    --mod: #e2c08d;
+    --add: #73c991;
+    --del: #c74e39;
+    --conf: #e46767;
+    --blue-graph: #3794ff;
+    --font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    --mono: "Cascadia Code", Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font); font-size: 13px; line-height: 22px;
+    overflow: hidden;
+  }
+  .app { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+
+  /* Title / Top bar */
+  .topbar {
+    height: 35px; min-height: 35px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 0 10px;
+  }
+  .proj-trigger {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 24px; padding: 0 8px; border-radius: 4px;
+    background: transparent; border: none; color: var(--fg);
+    font-family: var(--font); font-size: 12px; font-weight: 600;
+    cursor: pointer; min-width: 0; max-width: 240px;
+    transition: background 0.14s ease;
+  }
+  .proj-trigger:hover { background: rgba(90, 93, 94, 0.31); color: var(--fg-bright); }
+  .proj-trigger .proj-label {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .proj-trigger .proj-arrow {
+    font-size: 12px; color: var(--fg-dim);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .proj-trigger.open .proj-arrow { transform: rotate(90deg); color: var(--fg-bright); }
+
+  /* Animated Side Project Drawer */
+  .drawer-backdrop {
+    position: fixed; inset: 35px 0 22px 0; z-index: 900;
+    background: rgba(0, 0, 0, 0.45);
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+  .proj-drawer {
+    position: fixed; top: 35px; bottom: 22px; left: 0; width: 270px; z-index: 910;
+    background: #1f1f1f; border-right: 1px solid #333333;
+    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.55);
+    display: flex; flex-direction: column;
+    transform: translateX(-104%);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .proj-drawer.open { transform: translateX(0); }
+  .drawer-hdr {
+    height: 30px; min-height: 30px; padding: 0 8px 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--fg-dim);
+    text-transform: uppercase;
+  }
+  .drawer-add-btn {
+    background: transparent; border: none; color: var(--fg);
+    height: 22px; padding: 0 7px; border-radius: 3px; cursor: pointer;
+    font-size: 12px; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .drawer-add-btn:hover { background: var(--bg-hover); color: var(--fg-bright); }
+  .drawer-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+  .drawer-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 8px 6px 12px; cursor: pointer;
+    border-left: 2px solid transparent;
+    transition: background 0.12s ease;
+  }
+  .drawer-item:hover { background: var(--bg-hover); }
+  .drawer-item.active { background: rgba(4, 57, 94, 0.55); border-left-color: var(--accent); }
+  .drawer-item-info { min-width: 0; flex: 1; }
+  .drawer-item-name {
+    font-size: 13px; font-weight: 500; color: var(--fg-bright);
+    display: flex; align-items: center; gap: 6px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .drawer-item-path {
+    font-size: 11px; color: var(--fg-dim);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .drawer-item-rm {
+    opacity: 0; background: transparent; border: none; color: var(--fg-dim);
+    width: 20px; height: 20px; border-radius: 3px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .drawer-item:hover .drawer-item-rm { opacity: 1; }
+  .drawer-item-rm:hover { background: rgba(255,255,255,0.1); color: var(--fg-bright); }
+  .topbar-actions { display: flex; align-items: center; gap: 2px; }
+  .icon-btn {
+    background: transparent; border: none; color: var(--fg);
+    width: 22px; height: 22px; border-radius: 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; padding: 0;
+  }
+  .icon-btn:hover { background: rgba(90, 93, 94, 0.31); color: var(--fg-bright); }
+  .icon-btn .codicon { font-size: 15px; }
+
+  /* Main vertical split */
+  .main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .pane { display: flex; flex-direction: column; min-height: 80px; overflow: hidden; }
+  .pane-changes { flex: 1 1 62%; }
+  .pane-graph { flex: 1 1 38%; border-top: 1px solid var(--border); }
+
+  .resizer {
+    height: 4px; cursor: ns-resize; background: transparent; flex-shrink: 0;
+    margin-top: -2px; z-index: 5;
+  }
+  .resizer:hover { background: var(--accent); }
+
+  /* Section Headers (pane-header) */
+  .sec-hdr {
+    height: 22px; min-height: 22px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 0 2px; cursor: pointer;
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    color: var(--fg);
+  }
+  .sec-hdr:hover { background: var(--bg-hover); }
+  .sec-hdr-left { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
+  .sec-hdr-right { display: flex; align-items: center; gap: 2px; }
+  .chev { font-size: 14px; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
+  .collapsed .chev::before { content: "\eab6"; }
+
+  /* Repo bar */
+  .repo-row {
+    height: 22px; min-height: 22px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 0 12px; font-size: 13px;
+  }
+  .repo-row:hover { background: var(--bg-hover); }
+  .repo-info { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+  .repo-name { color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .repo-branch { color: var(--fg-dim); font-size: 12px; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .repo-branch .codicon { font-size: 12px; }
+
+  /* Commit box */
+  .commit-box { padding: 4px 12px 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .commit-input {
+    width: 100%; min-height: 26px; max-height: 92px; resize: none;
+    background: var(--bg-elev); color: var(--fg);
+    border: 1px solid var(--border-input); border-radius: 2px;
+    padding: 3px 6px; font-family: var(--font); font-size: 13px; line-height: 18px;
+    outline: none; overflow-y: auto;
+  }
+  .commit-input:focus { border-color: var(--accent); }
+  .commit-input::placeholder { color: #8c8c8c; }
+
+  /* Inline Commit Details (GitLens / VS Code Graph style) */
+  .commit-details {
+    background: #1c1c1c;
+    border-left: 2px solid var(--accent);
+    margin: 0 0 2px 18px;
+    padding: 6px 8px 6px 10px;
+    font-size: 12px;
+  }
+  .cd-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    color: var(--fg-dim); margin-bottom: 4px; flex-wrap: wrap;
+  }
+  .cd-sha {
+    font-family: var(--mono); font-size: 11px; color: var(--blue-graph);
+    background: rgba(55,148,255,0.12); padding: 0 5px; border-radius: 3px; cursor: pointer;
+  }
+  .cd-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0 6px 0; }
+  .cd-btn {
+    background: #2a2d2e; border: 1px solid #3c3c3c; color: var(--fg);
+    font-size: 11px; padding: 1px 6px; border-radius: 3px; cursor: pointer;
+  }
+  .cd-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .cd-btn.danger:hover { background: #a1260d; border-color: #a1260d; color: #fff; }
+  .cd-msg {
+    color: var(--fg); white-space: pre-wrap; word-break: break-word;
+    margin-bottom: 6px; line-height: 1.35; font-size: 12px;
+  }
+  .cd-files { display: flex; flex-direction: column; }
+  .cd-file {
+    height: 21px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 4px; border-radius: 3px; cursor: pointer;
+  }
+  .cd-file:hover { background: var(--bg-hover); }
+
+  .commit-btn-wrap { position: relative; display: flex; width: 100%; height: 28px; }
+  .commit-btn {
+    flex: 1; background: var(--accent); color: #fff; border: none;
+    border-radius: 2px 0 0 2px; font-family: var(--font); font-size: 13px; font-weight: 400;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer;
+  }
+  .commit-btn:hover { background: var(--accent-hover); }
+  .commit-btn .codicon { font-size: 14px; }
+  .commit-split {
+    width: 24px; background: var(--accent); color: #fff; border: none;
+    border-left: 1px solid rgba(255,255,255,0.2);
+    border-radius: 0 2px 2px 0; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .commit-split:hover { background: var(--accent-hover); }
+  .commit-split .codicon { font-size: 13px; }
+
+  /* Scrollbars (global VS Code dark style) */
+  *::-webkit-scrollbar { width: 10px; height: 10px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb { background: rgba(121,121,121,0.35); border-radius: 0; }
+  *::-webkit-scrollbar-thumb:hover { background: rgba(121,121,121,0.6); }
+  *::-webkit-scrollbar-corner { background: transparent; }
+  .scroll { flex: 1; overflow-y: auto; overflow-x: hidden; }
+
+  /* Resource group header */
+  .sub-hdr {
+    height: 22px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 0 10px; font-size: 13px; font-weight: 400; color: var(--fg);
+    cursor: pointer;
+  }
+  .sub-hdr:hover { background: var(--bg-hover); }
+  .sub-hdr-actions { display: flex; align-items: center; gap: 2px; }
+  .badge {
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 10px;
+    background: var(--accent); color: #fff; font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; line-height: 18px;
+  }
+  .badge.muted { background: #3b3b3b; color: var(--fg); }
+
+  /* File rows */
+  .file-row {
+    height: 22px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px 0 24px; cursor: pointer; font-size: 13px;
+  }
+  .file-row:hover { background: var(--bg-hover); }
+  .file-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex: 1; }
+  .file-ext {
+    font-size: 10px; font-weight: 700; width: 16px; text-align: center; flex-shrink: 0;
+    font-family: var(--mono); letter-spacing: -0.04em;
+  }
+  .file-name { color: var(--fg); white-space: nowrap; }
+  .file-dir { color: var(--fg-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+  .file-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: 6px; }
+  .file-actions { display: none; align-items: center; gap: 1px; }
+  .file-row:hover .file-actions { display: flex; }
+  .status-letter { font-weight: 600; font-size: 12px; width: 14px; text-align: center; }
+  .st-M { color: var(--mod); }
+  .st-U, .st-A, .st-R { color: var(--add); }
+  .st-D { color: var(--del); }
+  .st-C { color: var(--conf); }
+
+  /* Graph rows (matching VS Code .history-item CSS) */
+  .graph-row {
+    height: 22px; display: flex; align-items: center;
+    padding: 0 8px 0 8px; cursor: pointer; font-size: 13px;
+    position: relative;
+  }
+  .graph-row:hover { background: var(--bg-hover); }
+  .graph-row.selected { background: var(--bg-active); }
+  .graph-svg { flex-shrink: 0; height: 22px; display: block; margin-right: 4px; }
+  .commit-text {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+    overflow: hidden; white-space: nowrap;
+  }
+  .commit-msg { overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+  .commit-msg.head { font-weight: 600; color: var(--fg-bright); }
+  .commit-author { color: var(--fg-dim); font-size: 12px; flex-shrink: 0; }
+  .label-container { display: flex; flex-shrink: 0; margin-left: 4px; gap: 4px; }
+  .ref-pill {
+    display: flex; align-items: center; border-radius: 10px; line-height: 18px;
+    height: 18px; padding: 0 6px 0 3px; font-size: 12px; gap: 2px;
+    background: rgba(55, 148, 255, 0.16); color: #3794ff;
+    border: 1px solid rgba(55, 148, 255, 0.55);
+  }
+  .ref-pill .codicon { font-size: 12px; padding: 1px; color: inherit; }
+  .ref-pill .desc { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ref-pill.remote {
+    background: rgba(255, 255, 255, 0.06); color: var(--fg);
+    border-color: rgba(255, 255, 255, 0.18); padding: 0 6px;
+  }
+
+  /* Bottom Status Bar */
+  .statusbar {
+    height: 22px; min-height: 22px;
+    background: var(--bg); border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px; font-size: 12px; color: var(--fg);
+  }
+  .sb-left, .sb-right { display: flex; align-items: center; gap: 4px; }
+  .sb-item {
+    height: 20px; padding: 0 5px; border-radius: 2px;
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  }
+  .sb-item:hover { background: rgba(255,255,255,0.08); color: var(--fg-bright); }
+  .sb-item .codicon { font-size: 13px; }
+  .sb-publish { color: var(--add); font-weight: 600; }
+
+  /* Context & Dropdown Menus */
+  .menu {
+    position: fixed; z-index: 999; min-width: 195px;
+    background: var(--bg-menu); border: 1px solid #454545; border-radius: 5px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.55); padding: 4px 0;
+    display: none;
+  }
+  .menu.open { display: block; }
+  .menu-item {
+    padding: 4px 14px; font-size: 12.5px; color: var(--fg); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .menu-item:hover { background: var(--accent); color: #fff; }
+  .menu-item.danger:hover { background: #a1260d; color: #fff; }
+  .menu-sep { height: 1px; background: #3c3c3c; margin: 4px 0; }
+  .menu-hdr { padding: 3px 14px; font-size: 11px; color: var(--fg-dim); text-transform: uppercase; }
+
+  /* Modal / Diff Drawer */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 1000;
+    display: none; align-items: center; justify-content: center; padding: 12px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    background: var(--bg-menu); border: 1px solid #454545; border-radius: 4px;
+    width: 100%; max-width: 400px; max-height: 86vh; display: flex; flex-direction: column;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.65);
+  }
+  .modal-hdr {
+    padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    font-weight: 600; font-size: 13px; color: var(--fg-bright);
+  }
+  .modal-hdr span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-body { padding: 10px 12px; overflow: auto; font-size: 12px; }
+  .diff-pre {
+    margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-all; user-select: text;
+  }
+  .d-add { color: #73c991; background: rgba(115,201,145,0.08); display: block; }
+  .d-del { color: #f48771; background: rgba(244,135,113,0.08); display: block; }
+  .d-hunk { color: #3794ff; display: block; }
+
+  .toast {
+    position: fixed; bottom: 28px; left: 10px; right: 10px;
+    background: #252526; border: 1px solid var(--border-input); border-left: 3px solid var(--accent);
+    padding: 6px 10px; font-size: 12px; border-radius: 3px; z-index: 1100;
+    display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  }
+  .toast.err { border-left-color: var(--del); }
+  .toast.show { display: block; }
+
+  .empty-box { padding: 16px; text-align: center; color: var(--fg-dim); font-size: 12px; }
+  .btn-sm {
+    background: var(--accent); color: #fff; border: none; border-radius: 2px;
+    padding: 5px 10px; cursor: pointer; font-size: 12px;
+  }
+  .btn-sm:hover { background: var(--accent-hover); }
+  .input-sm {
+    width: 100%; background: var(--bg-elev); color: var(--fg); border: 1px solid var(--border-input);
+    padding: 5px 8px; border-radius: 2px; font-size: 12px; outline: none; margin-bottom: 8px;
+  }
+  .input-sm:focus { border-color: var(--accent); }
+
+  /* Dark Folder Picker */
+  .fp-roots { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+  .fp-chip {
+    background: var(--bg-elev); border: 1px solid var(--border-input); color: var(--fg);
+    padding: 2px 8px; border-radius: 3px; font-size: 11.5px; cursor: pointer;
+  }
+  .fp-chip:hover { background: var(--bg-hover); color: var(--fg-bright); border-color: var(--accent); }
+  .fp-path-row { display: flex; gap: 4px; margin-bottom: 8px; }
+  .fp-list {
+    height: 240px; overflow-y: auto; background: var(--bg);
+    border: 1px solid var(--border-input); border-radius: 2px; margin-bottom: 10px;
+  }
+  .fp-item {
+    height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 6px;
+    cursor: pointer; font-size: 12.5px; color: var(--fg);
+  }
+  .fp-item:hover { background: var(--bg-hover); }
+  .fp-item.sel { background: var(--bg-active); color: var(--fg-bright); }
+  .fp-item .fp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fp-git-tag {
+    font-size: 10px; padding: 0 5px; border-radius: 8px;
+    background: rgba(55,148,255,0.18); color: var(--blue-graph); border: 1px solid rgba(55,148,255,0.45);
+  }
+  .fp-actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .btn-sec {
+    background: #313131; color: var(--fg); border: 1px solid #454545;
+    border-radius: 2px; padding: 5px 10px; cursor: pointer; font-size: 12px;
+  }
+  .btn-sec:hover { background: #3c3c3c; color: var(--fg-bright); }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Top Bar -->
+  <div class="topbar">
+    <button class="proj-trigger" id="btnProjDrawer" title="Switch Repository">
+      <span class="codicon codicon-source-control" style="font-size:14px;color:var(--blue-graph);"></span>
+      <span class="proj-label" id="topProjName">Source Control</span>
+      <span class="codicon codicon-chevron-right proj-arrow"></span>
+    </button>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="btnPickRepo" title="Add / Open Repository Folder"><span class="codicon codicon-folder-opened"></span></button>
+      <button class="icon-btn" id="btnRefresh" title="Refresh"><span class="codicon codicon-refresh"></span></button>
+      <button class="icon-btn" id="btnMoreTop" title="More Actions..."><span class="codicon codicon-ellipsis"></span></button>
+    </div>
+  </div>
+
+  <!-- Animated Slide-Out Project Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <div class="proj-drawer" id="projDrawer">
+    <div class="drawer-hdr">
+      <span>Repositories</span>
+      <button class="drawer-add-btn" id="btnDrawerAdd"><span class="codicon codicon-add" style="font-size:13px;"></span> Add</button>
+    </div>
+    <div class="drawer-list" id="drawerList"></div>
+  </div>
+
+  <!-- Main -->
+  <div class="main" id="mainArea">
+    <!-- Changes Pane -->
+    <div class="pane pane-changes" id="paneChanges">
+      <div class="sec-hdr" id="hdrChanges">
+        <div class="sec-hdr-left">
+          <span class="codicon codicon-chevron-down chev"></span>
+          <span>Changes</span>
+        </div>
+        <div class="sec-hdr-right" onclick="event.stopPropagation()">
+          <button class="icon-btn" id="btnPublishTop" title="Publish to GitHub (Private)" style="display:none"><span class="codicon codicon-cloud-upload"></span></button>
+        </div>
+      </div>
+
+      <div id="changesBody" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+        <div class="repo-row">
+          <div class="repo-info">
+            <span class="codicon codicon-repo" style="font-size:14px;color:var(--fg);"></span>
+            <span id="repoNameLabel" class="repo-name">...</span>
+            <span id="repoBranchLabel" class="repo-branch"></span>
+          </div>
+          <div class="topbar-actions">
+            <button class="icon-btn" id="btnQuickCommit" title="Commit (Ctrl+Enter)"><span class="codicon codicon-check"></span></button>
+            <button class="icon-btn" id="btnSyncRow" title="Sync Changes"><span class="codicon codicon-refresh"></span></button>
+          </div>
+        </div>
+
+        <div class="commit-box" id="commitBox">
+          <textarea class="commit-input" id="commitMsg" rows="1" placeholder="Message (Ctrl+Enter to commit)"></textarea>
+          <div class="commit-btn-wrap">
+            <button class="commit-btn" id="btnCommit"><span class="codicon codicon-check"></span> Commit</button>
+            <button class="commit-split" id="btnCommitMenu" title="More Commit Actions"><span class="codicon codicon-chevron-down"></span></button>
+          </div>
+        </div>
+
+        <div class="scroll" id="filesScroll">
+          <!-- Staged -->
+          <div id="stagedSection" style="display:none;">
+            <div class="sub-hdr" id="hdrStaged">
+              <div class="sec-hdr-left"><span class="codicon codicon-chevron-down chev"></span><span>Staged Changes</span></div>
+              <div class="sub-hdr-actions" onclick="event.stopPropagation()">
+                <button class="icon-btn" id="btnUnstageAll" title="Unstage All Changes"><span class="codicon codicon-remove"></span></button>
+                <span class="badge muted" id="stagedCount">0</span>
+              </div>
+            </div>
+            <div id="stagedList"></div>
+          </div>
+
+          <!-- Unstaged -->
+          <div id="unstagedSection">
+            <div class="sub-hdr" id="hdrUnstaged">
+              <div class="sec-hdr-left"><span class="codicon codicon-chevron-down chev"></span><span>Changes</span></div>
+              <div class="sub-hdr-actions" onclick="event.stopPropagation()">
+                <button class="icon-btn" id="btnDiscardAll" title="Discard All Changes"><span class="codicon codicon-discard"></span></button>
+                <button class="icon-btn" id="btnStageAll" title="Stage All Changes"><span class="codicon codicon-add"></span></button>
+                <span class="badge" id="changesCount">0</span>
+              </div>
+            </div>
+            <div id="changesList"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="notRepoBox" class="empty-box" style="display:none;">
+        <div style="margin-bottom:8px;">This folder is not a Git repository.</div>
+        <button class="btn-sm" id="btnInitRepo">Initialize Repository</button>
+      </div>
+    </div>
+
+    <div class="resizer" id="resizer"></div>
+
+    <!-- Graph Pane -->
+    <div class="pane pane-graph" id="paneGraph">
+      <div class="sec-hdr" id="hdrGraph">
+        <div class="sec-hdr-left">
+          <span class="codicon codicon-chevron-down chev"></span>
+          <span>Graph</span>
+          <span id="graphRepoTag" style="font-weight:400;color:var(--fg-dim);text-transform:none;margin-left:4px;"></span>
+        </div>
+        <div class="sec-hdr-right" onclick="event.stopPropagation()">
+          <button class="icon-btn" id="btnFetch" title="Fetch"><span class="codicon codicon-refresh"></span></button>
+          <button class="icon-btn" id="btnPull" title="Pull"><span class="codicon codicon-arrow-down"></span></button>
+          <button class="icon-btn" id="btnPush" title="Push"><span class="codicon codicon-arrow-up"></span></button>
+        </div>
+      </div>
+      <div class="scroll" id="graphScroll"></div>
+    </div>
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <div class="statusbar">
+    <div class="sb-left">
+      <div class="sb-item" id="sbBranch" title="Checkout branch/tag..."><span class="codicon codicon-git-branch"></span> <span id="sbBranchName">main</span></div>
+      <div class="sb-item" id="sbSync" title="Synchronize Changes"><span class="codicon codicon-sync"></span> <span id="sbSyncText">0↓ 0↑</span></div>
+      <div class="sb-item sb-publish" id="sbPublish" style="display:none;" title="Publish to GitHub Private Repo"><span class="codicon codicon-cloud-upload"></span> Publish Private</div>
+    </div>
+    <div class="sb-right">
+      <div class="sb-item" id="sbStash" title="Stash Changes">Stash</div>
+      <div class="sb-item" id="sbPop" title="Pop Latest Stash">Pop</div>
+    </div>
+  </div>
+</div>
+
+<!-- Dynamic Context / Dropdown Menu -->
+<div class="menu" id="ctxMenu"></div>
+
+<!-- Modal (Diff / Publish) -->
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <div class="modal-hdr">
+      <span id="modalTitle">Diff</span>
+      <button class="icon-btn" id="modalClose"><span class="codicon codicon-close"></span></button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let state = null;
+let selectedSha = null;
+let expandedSha = null;
+const commitDetailsCache = {};
+const menu = document.getElementById('ctxMenu');
+
+async function api(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json();
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || 'Request failed');
+  }
+  return data;
+}
+
+function toast(msg, isErr = false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function extBadge(name) {
+  const idx = name.lastIndexOf('.');
+  const ext = idx >= 0 ? name.slice(idx + 1).toLowerCase() : '';
+  const map = {
+    cpp: ['C+', '#519aba'], cc: ['C+', '#519aba'], c: ['C', '#519aba'],
+    hpp: ['C+', '#a074c4'], h: ['H', '#a074c4'],
+    ts: ['TS', '#3178c6'], tsx: ['TX', '#3178c6'],
+    js: ['JS', '#cbcb41'], jsx: ['JX', '#cbcb41'],
+    go: ['GO', '#00add8'], py: ['PY', '#3572a5'],
+    rs: ['RS', '#dea584'], json: ['{}', '#cbcb41'],
+    md: ['M↓', '#519aba'], html: ['<>', '#e34c26'], css: ['#', '#563d7c'],
+    ttf: ['Aa', '#e2c08d'], exe: ['⚙', '#8b8b8b']
+  };
+  return map[ext] || [null, '#8b8b8b'];
+}
+
+function renderFiles(containerId, list, isStaged) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = '';
+  for (const f of list) {
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    const [sym, col] = extBadge(f.name);
+    const stClass = 'st-' + (f.status[0] || 'M');
+    const iconHtml = sym
+      ? `<span class="file-ext" style="color:${col}">${sym}</span>`
+      : `<span class="codicon codicon-file" style="font-size:14px;width:16px;color:#8b8b8b;flex-shrink:0;"></span>`;
+    row.innerHTML = `
+      <div class="file-left" title="${esc(f.path)}">
+        ${iconHtml}
+        <span class="file-name">${esc(f.name)}</span>
+        <span class="file-dir">${esc(f.dir)}</span>
+      </div>
+      <div class="file-right">
+        <div class="file-actions">
+          ${isStaged
+            ? `<button class="icon-btn act-unstage" title="Unstage Changes"><span class="codicon codicon-remove"></span></button>`
+            : `<button class="icon-btn act-discard" title="Discard Changes"><span class="codicon codicon-discard"></span></button>
+               <button class="icon-btn act-stage" title="Stage Changes"><span class="codicon codicon-add"></span></button>`
+          }
+        </div>
+        <span class="status-letter ${stClass}">${esc(f.status)}</span>
+      </div>
+    `;
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      openFileDiff(f.path, isStaged);
+    });
+    if (isStaged) {
+      row.querySelector('.act-unstage').onclick = () => doAction('/api/unstage', { paths: [f.path] });
+    } else {
+      row.querySelector('.act-discard').onclick = () => {
+        if (f.status === 'U' && !confirm(`Delete untracked file ${f.name}?`)) return;
+        doAction('/api/discard', { paths: [f.path] });
+      };
+      row.querySelector('.act-stage').onclick = () => doAction('/api/stage', { paths: [f.path] });
+    }
+    el.appendChild(row);
+  }
+}
+
+function renderGraph() {
+  const el = document.getElementById('graphScroll');
+  el.innerHTML = '';
+  if (!state || !state.isGitRepo) return;
+
+  const commits = state.commits || [];
+  const laneColors = ['#3794ff', '#e2c08d', '#c586c0', '#73c991', '#4ec9b0'];
+  const dirtyOrAhead = (state.staged.length + state.changes.length) > 0 || state.ahead > 0;
+
+  if (dirtyOrAhead) {
+    const outRow = document.createElement('div');
+    outRow.className = 'graph-row';
+    const lineDown = commits.length > 0 ? `<line x1="11" y1="15" x2="11" y2="22" stroke="#3794ff" stroke-width="1.5"/>` : '';
+    outRow.innerHTML = `
+      <svg class="graph-svg" width="22" height="22" viewBox="0 0 22 22">
+        ${lineDown}
+        <circle cx="11" cy="11" r="4.5" fill="#181818" stroke="#8b8b8b" stroke-width="1.5" stroke-dasharray="2 2"/>
+      </svg>
+      <div class="commit-text">
+        <span class="commit-msg">Outgoing Changes</span>
+        <span class="commit-author">${esc(state.branch)}</span>
+      </div>
+    `;
+    el.appendChild(outRow);
+  }
+
+  let activeLanes = [];
+  for (let i = 0; i < commits.length; i++) {
+    const c = commits[i];
+    let lane = activeLanes.indexOf(c.sha);
+    if (lane === -1) {
+      lane = activeLanes.length;
+      activeLanes.push(c.sha);
+    }
+
+    const prevCount = Math.max(activeLanes.length, 1);
+    const nextLanes = [...activeLanes];
+    if (c.parents.length > 0) {
+      nextLanes[lane] = c.parents[0];
+      for (let p = 1; p < c.parents.length; p++) {
+        if (!nextLanes.includes(c.parents[p])) {
+          nextLanes.push(c.parents[p]);
+        }
+      }
+    } else {
+      nextLanes.splice(lane, 1);
+    }
+    const dedup = [];
+    for (const x of nextLanes) {
+      if (x && !dedup.includes(x)) dedup.push(x);
+    }
+
+    const maxCols = Math.max(prevCount, dedup.length, 1);
+    const svgW = Math.max(22, maxCols * 14 + 8);
+    let paths = '';
+    for (let l = 0; l < prevCount; l++) {
+      const shaAtL = activeLanes[l];
+      const nextIdx = dedup.indexOf(shaAtL);
+      const col = laneColors[l % laneColors.length];
+      if (l === lane) {
+        if (i > 0 || dirtyOrAhead) {
+          paths += `<line x1="${11 + l*14}" y1="0" x2="${11 + l*14}" y2="11" stroke="${col}" stroke-width="1.5"/>`;
+        }
+        for (let p = 0; p < c.parents.length; p++) {
+          const pIdx = dedup.indexOf(c.parents[p]);
+          if (pIdx !== -1) {
+            const pCol = laneColors[pIdx % laneColors.length];
+            paths += `<path d="M${11 + l*14} 11 C${11 + l*14} 18, ${11 + pIdx*14} 16, ${11 + pIdx*14} 22" fill="none" stroke="${pCol}" stroke-width="1.5"/>`;
+          }
+        }
+      } else if (nextIdx !== -1) {
+        paths += `<path d="M${11 + l*14} 0 C${11 + l*14} 11, ${11 + nextIdx*14} 11, ${11 + nextIdx*14} 22" fill="none" stroke="${col}" stroke-width="1.5"/>`;
+      }
+    }
+
+    const isHead = c.refs.some(r => r.startsWith('HEAD'));
+    const dotCol = laneColors[lane % laneColors.length];
+    const dot = isHead
+      ? `<circle cx="${11 + lane*14}" cy="11" r="4.5" fill="#181818" stroke="${dotCol}" stroke-width="2"/>`
+      : `<circle cx="${11 + lane*14}" cy="11" r="3.5" fill="${dotCol}"/>`;
+
+    const refBadges = c.refs
+      .map(r => r.replace(/^HEAD -> /, ''))
+      .filter(r => r && r !== 'HEAD')
+      .map(r => {
+        const isRemote = r.includes('/');
+        return isRemote
+          ? `<span class="ref-pill remote"><span class="desc">${esc(r)}</span></span>`
+          : `<span class="ref-pill"><span class="codicon codicon-target"></span><span class="desc">${esc(r)}</span></span>`;
+      }).join('');
+
+    const row = document.createElement('div');
+    row.className = 'graph-row' + (selectedSha === c.sha ? ' selected' : '');
+    row.innerHTML = `
+      <svg class="graph-svg" width="${svgW}" height="22" viewBox="0 0 ${svgW} 22">${paths}${dot}</svg>
+      <div class="commit-text" title="${esc(c.short + ' — ' + c.subject + ' (' + c.author + ', ' + c.relDate + ')')}">
+        <span class="commit-msg ${isHead ? 'head' : ''}">${esc(c.subject)}</span>
+        <span class="commit-author">${esc(c.author)}</span>
+      </div>
+      ${refBadges ? `<div class="label-container">${refBadges}</div>` : ''}
+    `;
+    row.onclick = async () => {
+      selectedSha = c.sha;
+      if (expandedSha === c.sha) {
+        expandedSha = null;
+        renderGraph();
+        return;
+      }
+      expandedSha = c.sha;
+      renderGraph();
+      if (!commitDetailsCache[c.sha]) {
+        try {
+          commitDetailsCache[c.sha] = await api(`/api/commit/files?sha=${encodeURIComponent(c.sha)}`);
+          if (expandedSha === c.sha) renderGraph();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      }
+    };
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      selectedSha = c.sha;
+      renderGraph();
+      showMenu(e.clientX, e.clientY, [
+        { label: `Reset Soft to ${c.short}`, fn: () => doAction('/api/reset', { sha: c.sha, mode: 'soft' }, `Reset --soft to ${c.short}`) },
+        { label: `Reset Mixed to ${c.short}`, fn: () => doAction('/api/reset', { sha: c.sha, mode: 'mixed' }, `Reset --mixed to ${c.short}`) },
+        { label: `Reset Hard to ${c.short}`, danger: true, fn: () => confirmAction(`Hard reset to ${c.short}? Uncommitted changes will be lost.`, () => doAction('/api/reset', { sha: c.sha, mode: 'hard' }, `Reset --hard to ${c.short}`)) },
+        { sep: true },
+        { label: `Checkout ${c.short}`, fn: () => doAction('/api/checkout', { ref: c.sha }, `Checked out ${c.short}`) },
+        { label: `View Full Patch`, fn: () => openCommitDiff(c.sha, c.short + ' — ' + c.subject) },
+        { label: `Copy SHA (${c.short})`, fn: () => { navigator.clipboard.writeText(c.sha); toast('Copied ' + c.short); } },
+      ]);
+    };
+    el.appendChild(row);
+
+    if (expandedSha === c.sha) {
+      const det = document.createElement('div');
+      det.className = 'commit-details';
+      const info = commitDetailsCache[c.sha];
+      if (!info) {
+        det.innerHTML = '<div style="color:var(--fg-dim);">Loading commit details...</div>';
+      } else {
+        const filesHtml = (info.files || []).map(f => {
+          const [sym, col] = extBadge(f.name);
+          const iconHtml = sym
+            ? `<span class="file-ext" style="color:${col}">${sym}</span>`
+            : `<span class="codicon codicon-file" style="font-size:13px;width:16px;color:#8b8b8b;flex-shrink:0;"></span>`;
+          const stClass = 'st-' + (f.status[0] || 'M');
+          return `
+            <div class="cd-file" data-file-path="${esc(f.path)}" title="${esc(f.path)}">
+              <div class="file-left">${iconHtml}<span class="file-name">${esc(f.name)}</span><span class="file-dir">${esc(f.dir)}</span></div>
+              <span class="status-letter ${stClass}">${esc(f.status)}</span>
+            </div>
+          `;
+        }).join('') || '<div style="color:var(--fg-dim);">No changed files</div>';
+
+        det.innerHTML = `
+          <div class="cd-meta">
+            <span><span class="cd-sha" title="Copy SHA">${esc(info.short)}</span> · ${esc(info.author)}</span>
+            <span>${esc(info.relDate)}</span>
+          </div>
+          <div class="cd-msg">${esc(info.fullMessage)}</div>
+          <div class="cd-actions">
+            <button class="cd-btn" data-act="soft" title="Keep changes staged">Reset Soft</button>
+            <button class="cd-btn" data-act="mixed" title="Keep changes unstaged">Mixed</button>
+            <button class="cd-btn danger" data-act="hard" title="Discard all changes">Hard</button>
+            <button class="cd-btn" data-act="checkout">Checkout</button>
+            <button class="cd-btn" data-act="patch">Patch</button>
+          </div>
+          <div class="cd-files">${filesHtml}</div>
+        `;
+        det.querySelector('.cd-sha').onclick = () => { navigator.clipboard.writeText(c.sha); toast('Copied ' + info.short); };
+        det.querySelector('[data-act="soft"]').onclick = () => doAction('/api/reset', { sha: c.sha, mode: 'soft' }, `Reset --soft to ${info.short}`);
+        det.querySelector('[data-act="mixed"]').onclick = () => doAction('/api/reset', { sha: c.sha, mode: 'mixed' }, `Reset --mixed to ${info.short}`);
+        det.querySelector('[data-act="hard"]').onclick = () => confirmAction(`Hard reset to ${info.short}? Uncommitted changes will be lost.`, () => doAction('/api/reset', { sha: c.sha, mode: 'hard' }, `Reset --hard to ${info.short}`));
+        det.querySelector('[data-act="checkout"]').onclick = () => doAction('/api/checkout', { ref: c.sha }, `Checked out ${info.short}`);
+        det.querySelector('[data-act="patch"]').onclick = () => openCommitDiff(c.sha, info.short + ' — ' + c.subject);
+        det.querySelectorAll('.cd-file').forEach(fe => {
+          fe.onclick = () => openCommitFileDiff(c.sha, fe.getAttribute('data-file-path'), info.short);
+        });
+      }
+      el.appendChild(det);
+    }
+    activeLanes = dedup;
+  }
+}
+
+function render() {
+  if (!state) return;
+  const isRepo = state.isGitRepo;
+  document.getElementById('changesBody').style.display = isRepo ? 'flex' : 'none';
+  document.getElementById('notRepoBox').style.display = isRepo ? 'none' : 'block';
+  document.getElementById('graphRepoTag').textContent = isRepo ? state.repoName : '';
+
+  const totalDirty = state.staged.length + state.changes.length;
+  document.title = `${state.repoName}${totalDirty ? ` (${totalDirty})` : ''} — Source Control`;
+  document.getElementById('topProjName').textContent = state.repoName || 'Source Control';
+  renderDrawer();
+
+  if (!isRepo) {
+    document.getElementById('sbBranchName').textContent = 'no repo';
+    document.getElementById('sbSyncText').textContent = '0↓ 0↑';
+    document.getElementById('sbPublish').style.display = 'none';
+    document.getElementById('btnPublishTop').style.display = 'none';
+    document.getElementById('graphScroll').innerHTML = '';
+    return;
+  }
+
+  document.getElementById('repoNameLabel').textContent = state.repoName;
+  document.getElementById('repoBranchLabel').innerHTML = `<span class="codicon codicon-git-branch"></span> ${esc(state.branch || 'HEAD')}  ${state.behind}↓ ${state.ahead}↑`;
+
+  document.getElementById('stagedSection').style.display = state.staged.length ? 'block' : 'none';
+  document.getElementById('stagedCount').textContent = state.staged.length;
+  document.getElementById('changesCount').textContent = state.changes.length;
+  document.getElementById('changesCount').className = 'badge' + (state.changes.length ? '' : ' muted');
+
+  renderFiles('stagedList', state.staged, true);
+  renderFiles('changesList', state.changes, false);
+
+  document.getElementById('sbBranchName').textContent = (state.branch || 'HEAD') + (totalDirty ? '*' : '');
+  document.getElementById('sbSyncText').textContent = `${state.behind}↓ ${state.ahead}↑`;
+
+  const noRemote = !state.hasRemote;
+  document.getElementById('sbPublish').style.display = noRemote ? 'inline-flex' : 'none';
+  document.getElementById('btnPublishTop').style.display = noRemote ? 'inline-flex' : 'none';
+
+  renderGraph();
+}
+
+async function refresh() {
+  try {
+    state = await api('/api/state');
+    render();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function doAction(url, body, okMsg) {
+  try {
+    const res = await api(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    });
+    if (res.state) {
+      state = res.state;
+      render();
+    } else {
+      await refresh();
+    }
+    if (okMsg) toast(okMsg);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function confirmAction(text, fn) {
+  if (confirm(text)) fn();
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function formatDiff(diffText) {
+  if (!diffText || !diffText.trim()) return '<span style="color:var(--fg-dim)">No diff available.</span>';
+  return diffText.split('\n').map(line => {
+    if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="d-add">${esc(line)}</span>`;
+    if (line.startsWith('-') && !line.startsWith('---')) return `<span class="d-del">${esc(line)}</span>`;
+    if (line.startsWith('@@')) return `<span class="d-hunk">${esc(line)}</span>`;
+    return esc(line) + '\n';
+  }).join('');
+}
+
+async function openFileDiff(p, staged) {
+  try {
+    const res = await api(`/api/diff?path=${encodeURIComponent(p)}&staged=${staged ? '1' : '0'}`);
+    openModal(p, `<pre class="diff-pre">${formatDiff(res.diff)}</pre>`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function openCommitDiff(sha, title) {
+  try {
+    const res = await api(`/api/diff?sha=${encodeURIComponent(sha)}`);
+    openModal(title, `<pre class="diff-pre">${formatDiff(res.diff)}</pre>`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function openCommitFileDiff(sha, p, shortSha) {
+  try {
+    const res = await api(`/api/diff?sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(p)}`);
+    openModal(`${p} (${shortSha})`, `<pre class="diff-pre">${formatDiff(res.diff)}</pre>`);
+  } catch (e) { toast(e.message, true); }
+}
+
+function openModal(title, html) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modalBg').classList.add('open');
+}
+function closeModal() { document.getElementById('modalBg').classList.remove('open'); }
+document.getElementById('modalClose').onclick = closeModal;
+document.getElementById('modalBg').onclick = (e) => { if (e.target.id === 'modalBg') closeModal(); };
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeDrawer(); menu.classList.remove('open'); } });
+
+function showMenu(x, y, items, anchorBottom = false) {
+  menu.innerHTML = '';
+  for (const it of items) {
+    if (it.sep) {
+      const s = document.createElement('div'); s.className = 'menu-sep'; menu.appendChild(s); continue;
+    }
+    if (it.hdr) {
+      const h = document.createElement('div'); h.className = 'menu-hdr'; h.textContent = it.hdr; menu.appendChild(h); continue;
+    }
+    const d = document.createElement('div');
+    d.className = 'menu-item' + (it.danger ? ' danger' : '');
+    d.textContent = it.label;
+    d.onclick = () => { menu.classList.remove('open'); it.fn(); };
+    menu.appendChild(d);
+  }
+  menu.classList.add('open');
+  const mw = menu.offsetWidth || 195, mh = menu.offsetHeight || 160;
+  menu.style.left = Math.max(4, Math.min(x, window.innerWidth - mw - 6)) + 'px';
+  if (anchorBottom) {
+    menu.style.top = Math.max(4, y - mh) + 'px';
+  } else {
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - mh - 6)) + 'px';
+  }
+}
+window.addEventListener('click', (e) => {
+  if (!e.target.closest('#ctxMenu') && !e.target.closest('#btnCommitMenu') && !e.target.closest('#btnMoreTop') && !e.target.closest('#sbBranch')) {
+    menu.classList.remove('open');
+  }
+});
+
+// Animated Project Drawer
+const drawerEl = document.getElementById('projDrawer');
+const backdropEl = document.getElementById('drawerBackdrop');
+const triggerEl = document.getElementById('btnProjDrawer');
+
+function openDrawer() {
+  drawerEl.classList.add('open');
+  backdropEl.classList.add('open');
+  triggerEl.classList.add('open');
+}
+function closeDrawer() {
+  drawerEl.classList.remove('open');
+  backdropEl.classList.remove('open');
+  triggerEl.classList.remove('open');
+}
+triggerEl.onclick = () => drawerEl.classList.contains('open') ? closeDrawer() : openDrawer();
+backdropEl.onclick = closeDrawer;
+document.getElementById('btnDrawerAdd').onclick = () => {
+  closeDrawer();
+  openFolderPicker();
+};
+
+function renderDrawer() {
+  const listEl = document.getElementById('drawerList');
+  if (!listEl || !state) return;
+  listEl.innerHTML = '';
+  const repos = state.recentRepos || [];
+  if (!repos.length) {
+    listEl.innerHTML = '<div class="empty-box">No repositories yet.<br>Click + Add to open a folder.</div>';
+    return;
+  }
+  for (const p of repos) {
+    const isActive = p.toLowerCase() === (state.repoPath || '').toLowerCase();
+    const parts = p.replace(/\\/g, '/').split('/').filter(Boolean);
+    const name = parts[parts.length - 1] || p;
+    const item = document.createElement('div');
+    item.className = 'drawer-item' + (isActive ? ' active' : '');
+    item.innerHTML = `
+      <div class="drawer-item-info" title="${esc(p)}">
+        <div class="drawer-item-name">
+          <span class="codicon codicon-repo" style="font-size:13px;color:${isActive ? 'var(--blue-graph)' : 'var(--fg-dim)'};"></span>
+          <span>${esc(name)}</span>
+        </div>
+        <div class="drawer-item-path">${esc(p)}</div>
+      </div>
+      <button class="drawer-item-rm" title="Remove from list"><span class="codicon codicon-close" style="font-size:12px;"></span></button>
+    `;
+    item.onclick = (e) => {
+      if (e.target.closest('.drawer-item-rm')) return;
+      closeDrawer();
+      if (!isActive) doAction('/api/repo/open', { path: p });
+    };
+    item.querySelector('.drawer-item-rm').onclick = (e) => {
+      e.stopPropagation();
+      doAction('/api/repo/remove', { path: p });
+    };
+    listEl.appendChild(item);
+  }
+}
+
+// Auto-grow commit textarea
+const commitInput = document.getElementById('commitMsg');
+function resizeCommitInput() {
+  commitInput.style.height = 'auto';
+  commitInput.style.height = Math.min(92, Math.max(26, commitInput.scrollHeight)) + 'px';
+}
+commitInput.addEventListener('input', resizeCommitInput);
+
+async function commit(amend = false, push = false) {
+  const msg = commitInput.value.trim();
+  if (!msg) { toast('Enter a commit message', true); commitInput.focus(); return; }
+  await doAction('/api/commit', { message: msg, amend, push }, push ? 'Committed & Pushed' : 'Committed');
+  commitInput.value = '';
+  resizeCommitInput();
+}
+document.getElementById('btnCommit').onclick = () => commit(false, false);
+document.getElementById('btnQuickCommit').onclick = () => commit(false, false);
+commitInput.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); commit(false, false); }
+});
+document.getElementById('btnCommitMenu').onclick = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.right - 195, r.bottom + 4, [
+    { label: 'Commit', fn: () => commit(false, false) },
+    { label: 'Commit & Push', fn: () => commit(false, true) },
+    { label: 'Commit (Amend)', fn: () => commit(true, false) },
+  ]);
+};
+
+// Stage / Unstage / Discard
+document.getElementById('btnStageAll').onclick = () => doAction('/api/stage', {});
+document.getElementById('btnUnstageAll').onclick = () => doAction('/api/unstage', {});
+document.getElementById('btnDiscardAll').onclick = () => {
+  confirmAction('Discard ALL uncommitted changes?', () => doAction('/api/discard', { all: true }, 'Discarded all changes'));
+};
+
+// Repo & Sync
+function doSync() {
+  if (state && !state.hasRemote) {
+    openPublishModal();
+    return;
+  }
+  doAction('/api/sync', {}, 'Synced');
+}
+document.getElementById('btnPickRepo').onclick = () => openFolderPicker();
+document.getElementById('btnRefresh').onclick = () => refresh();
+document.getElementById('btnSyncRow').onclick = doSync;
+document.getElementById('btnFetch').onclick = () => doAction('/api/fetch', {}, 'Fetched');
+document.getElementById('btnPull').onclick = () => doAction('/api/pull', {}, 'Pulled');
+document.getElementById('btnPush').onclick = () => doAction('/api/push', {}, 'Pushed');
+document.getElementById('sbSync').onclick = doSync;
+document.getElementById('btnInitRepo').onclick = () => doAction('/api/repo/init', {}, 'Initialized Git repository');
+document.getElementById('sbStash').onclick = () => doAction('/api/stash', { action: 'push' }, 'Stashed');
+document.getElementById('sbPop').onclick = () => doAction('/api/stash', { action: 'pop' }, 'Popped stash');
+
+document.getElementById('btnMoreTop').onclick = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.right - 195, r.bottom + 4, [
+    { label: 'Pull', fn: () => doAction('/api/pull', {}, 'Pulled') },
+    { label: 'Push', fn: () => doAction('/api/push', {}, 'Pushed') },
+    { label: 'Fetch', fn: () => doAction('/api/fetch', {}, 'Fetched') },
+    { sep: true },
+    { label: 'Stash Changes', fn: () => doAction('/api/stash', { action: 'push' }, 'Stashed') },
+    { label: 'Pop Stash', fn: () => doAction('/api/stash', { action: 'pop' }, 'Popped stash') },
+    { sep: true },
+    { label: 'Publish to GitHub...', fn: openPublishModal },
+  ]);
+};
+
+document.getElementById('sbBranch').onclick = (e) => {
+  if (!state?.isGitRepo) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const items = [
+    { hdr: 'Switch Branch' },
+    ...(state.branches || []).map(b => ({
+      label: (b === state.branch ? '✓ ' : '  ') + b,
+      fn: () => doAction('/api/checkout', { ref: b }, `Switched to ${b}`)
+    })),
+    { sep: true },
+    { label: '+ Create New Branch...', fn: () => {
+      const name = prompt('New branch name:');
+      if (name && name.trim()) doAction('/api/checkout', { ref: name.trim(), create: true }, `Created ${name.trim()}`);
+    }}
+  ];
+  showMenu(r.left, r.top - 4, items, true);
+};
+
+async function openFolderPicker(startPath = '') {
+  let curPath = startPath;
+  let selPath = '';
+
+  openModal('Open Repository Folder', `
+    <div class="fp-roots" id="fpRoots"></div>
+    <div class="fp-path-row">
+      <button class="btn-sec" id="fpUp" title="Parent Folder">↑</button>
+      <input class="input-sm" id="fpPathInput" style="margin-bottom:0;flex:1;" placeholder="C:\\path\\to\\repo" />
+    </div>
+    <div class="fp-list" id="fpList"></div>
+    <div class="fp-actions">
+      <button class="btn-sec" id="fpCancel">Cancel</button>
+      <button class="btn-sm" id="fpOpen">Open Folder</button>
+    </div>
+  `);
+
+  async function loadDir(p) {
+    try {
+      const res = await api(`/api/fs/list?path=${encodeURIComponent(p || '')}`);
+      curPath = res.path;
+      selPath = '';
+      document.getElementById('fpPathInput').value = curPath;
+
+      const rootsEl = document.getElementById('fpRoots');
+      rootsEl.innerHTML = '';
+      for (const r of (res.roots || [])) {
+        const chip = document.createElement('button');
+        chip.className = 'fp-chip';
+        chip.textContent = r.name;
+        chip.onclick = () => loadDir(r.path);
+        rootsEl.appendChild(chip);
+      }
+
+      const upBtn = document.getElementById('fpUp');
+      upBtn.disabled = !res.parent;
+      upBtn.onclick = () => { if (res.parent) loadDir(res.parent); };
+
+      const listEl = document.getElementById('fpList');
+      listEl.innerHTML = '';
+      for (const e of (res.entries || [])) {
+        const row = document.createElement('div');
+        row.className = 'fp-item';
+        row.innerHTML = `
+          <span class="codicon ${e.isGit ? 'codicon-repo' : 'codicon-folder-opened'}" style="font-size:14px;color:${e.isGit ? 'var(--blue-graph)' : '#dcb67a'};flex-shrink:0;"></span>
+          <span class="fp-name">${esc(e.name)}</span>
+          ${e.isGit ? '<span class="fp-git-tag">git</span>' : ''}
+        `;
+        row.onclick = () => {
+          listEl.querySelectorAll('.fp-item.sel').forEach(x => x.classList.remove('sel'));
+          row.classList.add('sel');
+          selPath = e.path;
+        };
+        row.ondblclick = () => loadDir(e.path);
+        listEl.appendChild(row);
+      }
+      if (!(res.entries || []).length) {
+        listEl.innerHTML = '<div class="empty-box">No subfolders</div>';
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  document.getElementById('fpPathInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') loadDir(e.target.value.trim());
+  });
+  document.getElementById('fpCancel').onclick = closeModal;
+  document.getElementById('fpOpen').onclick = async () => {
+    const target = selPath || document.getElementById('fpPathInput').value.trim() || curPath;
+    if (!target) return;
+    closeModal();
+    await doAction('/api/repo/open', { path: target });
+  };
+
+  await loadDir(curPath);
+}
+
+async function openPublishModal() {
+  if (!state) return;
+  openModal('Publish to GitHub', `<div style="color:var(--fg-dim);">Checking GitHub credentials...</div>`);
+  let gh = { hasToken: false, login: '' };
+  try { gh = await api('/api/github/status'); } catch (_) {}
+
+  const authHtml = gh.hasToken
+    ? `<div style="margin-bottom:10px;padding:6px 8px;background:rgba(115,201,145,0.1);border:1px solid rgba(115,201,145,0.35);border-radius:3px;color:var(--add);font-size:12px;">
+         ✓ GitHub connected${gh.login ? ` as <b>@${esc(gh.login)}</b>` : ''}
+       </div>`
+    : `<div style="margin-bottom:4px;color:var(--fg-dim);">GitHub Token (repo scope):</div>
+       <input class="input-sm" id="pubToken" type="password" placeholder="ghp_..." />`;
+
+  openModal('Publish to GitHub', `
+    ${authHtml}
+    <div style="margin-bottom:4px;color:var(--fg-dim);">Repository name:</div>
+    <input class="input-sm" id="pubName" value="${esc(state.repoName)}" />
+    <label style="display:flex;align-items:center;gap:6px;margin-bottom:12px;cursor:pointer;">
+      <input type="checkbox" id="pubPriv" checked /> Private repository
+    </label>
+    <button class="btn-sm" id="pubGo" style="width:100%;">Publish & Push</button>
+  `);
+  document.getElementById('pubGo').onclick = async () => {
+    const name = document.getElementById('pubName').value.trim();
+    const priv = document.getElementById('pubPriv').checked;
+    const tokEl = document.getElementById('pubToken');
+    const token = tokEl ? tokEl.value.trim() : '';
+    closeModal();
+    await doAction('/api/publish', { name, private: priv, token }, `Published ${priv ? 'private' : 'public'} repo`);
+  };
+}
+document.getElementById('sbPublish').onclick = openPublishModal;
+document.getElementById('btnPublishTop').onclick = openPublishModal;
+
+function toggleSection(hdrId, bodyEl) {
+  const hdr = document.getElementById(hdrId);
+  hdr.onclick = () => {
+    const collapsed = hdr.classList.toggle('collapsed');
+    bodyEl.style.display = collapsed ? 'none' : '';
+  };
+}
+toggleSection('hdrChanges', document.getElementById('changesBody'));
+toggleSection('hdrStaged', document.getElementById('stagedList'));
+toggleSection('hdrUnstaged', document.getElementById('changesList'));
+toggleSection('hdrGraph', document.getElementById('graphScroll'));
+
+(() => {
+  const resizer = document.getElementById('resizer');
+  const topPane = document.getElementById('paneChanges');
+  const botPane = document.getElementById('paneGraph');
+  let dragging = false;
+  resizer.addEventListener('mousedown', () => { dragging = true; });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const mainRect = document.getElementById('mainArea').getBoundingClientRect();
+    const y = Math.max(120, Math.min(mainRect.height - 100, e.clientY - mainRect.top));
+    topPane.style.flex = `0 0 ${y}px`;
+    botPane.style.flex = '1 1 auto';
+  });
+  window.addEventListener('mouseup', () => { dragging = false; });
+})();
+
+new EventSource('/api/events');
+window.addEventListener('focus', refresh);
+refresh();
+</script>
+</body>
+</html>
