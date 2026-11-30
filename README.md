@@ -26,7 +26,8 @@ Most Git GUIs ship a 400–600 MB Electron runtime or lock private repositories 
 - **Changes & Staged Changes**: Stage / Unstage / Discard per file or all, colored diff viewer, `Ctrl+Enter` commit, `Commit & Push`, `Commit (Amend)`
 - **Commit Graph + Inline Inspector**: Multi-lane SVG commit graph, `Outgoing Changes`, branch & remote pills, click any commit to expand changed files and run `Reset Soft / Mixed / Hard`, `Checkout`, `Patch`, or `Copy SHA`
 - **Slide-Out Project Drawer**: Click `<project> >` in the top bar to switch or add repositories with a built-in dark folder picker
-- **Direct GitHub Publish**: Creates private or public repositories via `POST /user/repos` (automatically reads your token from Windows Git Credential Manager or `gh`, verifies visibility before pushing)
+- **GitHub OAuth Device Flow + 2FA**: Sign in via browser (`github.com/login/device`, supports 2FA authenticator) or PAT — displays your GitHub avatar & `@username` in the status bar
+- **Direct GitHub Private Publish**: Creates private or public repositories via `POST /user/repos` and verifies visibility before pushing
 
 ## Build from Source
 

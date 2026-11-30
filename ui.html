@@ -361,6 +361,19 @@
   .sb-item:hover { background: rgba(255,255,255,0.08); color: var(--fg-bright); }
   .sb-item .codicon { font-size: 13px; }
   .sb-publish { color: var(--add); font-weight: 600; }
+  .gh-avatar { width: 14px; height: 14px; border-radius: 50%; object-fit: cover; }
+  .gh-card {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; background: var(--bg-elev); border: 1px solid var(--border);
+    border-radius: 4px; margin-bottom: 10px;
+  }
+  .gh-card-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+  .gh-code-box {
+    font-family: var(--mono); font-size: 20px; font-weight: 700; letter-spacing: 0.12em;
+    text-align: center; padding: 10px; margin: 8px 0;
+    background: var(--bg); border: 1px solid var(--accent); border-radius: 4px;
+    color: var(--fg-bright); cursor: pointer; user-select: text;
+  }
 
   /* Context & Dropdown Menus */
   .menu {
@@ -582,6 +595,7 @@
     <div class="sb-right">
       <div class="sb-item" id="sbStash" title="Stash Changes">Stash</div>
       <div class="sb-item" id="sbPop" title="Pop Latest Stash">Pop</div>
+      <div class="sb-item" id="sbAccount" title="GitHub Account">Sign in</div>
     </div>
   </div>
 </div>
@@ -1248,21 +1262,146 @@ async function openFolderPicker(startPath = '') {
   await loadDir(curPath);
 }
 
+let ghStatus = { hasToken: false, login: '', avatar: '', clientId: '' };
+
+async function refreshGitHubStatus() {
+  try {
+    ghStatus = await api('/api/github/status');
+  } catch (_) {}
+  const el = document.getElementById('sbAccount');
+  if (!el) return;
+  if (ghStatus.hasToken && ghStatus.login) {
+    const img = ghStatus.avatar ? `<img class="gh-avatar" src="${esc(ghStatus.avatar)}" alt="" />` : '';
+    el.innerHTML = `${img}<span>@${esc(ghStatus.login)}</span>`;
+  } else if (ghStatus.hasToken) {
+    el.textContent = 'GitHub ✓';
+  } else {
+    el.textContent = 'Sign in';
+  }
+}
+
+async function openAccountModal(onAuthed) {
+  await refreshGitHubStatus();
+  if (ghStatus.hasToken) {
+    openModal('GitHub Account', `
+      <div class="gh-card">
+        ${ghStatus.avatar ? `<img class="gh-card-avatar" src="${esc(ghStatus.avatar)}" alt="" />` : ''}
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:600;color:var(--fg-bright);">${ghStatus.login ? '@' + esc(ghStatus.login) : 'Authenticated'}</div>
+          <div style="font-size:11px;color:var(--add);">● Connected to GitHub</div>
+        </div>
+      </div>
+      <button class="btn-sec" id="ghLogoutBtn" style="width:100%;">Sign out</button>
+    `);
+    document.getElementById('ghLogoutBtn').onclick = async () => {
+      await doAction('/api/github/logout', {}, 'Signed out');
+      await refreshGitHubStatus();
+      closeModal();
+    };
+    return;
+  }
+
+  openModal('Sign in to GitHub', `
+    <div style="font-size:12px;color:var(--fg-dim);margin-bottom:8px;">
+      Authorize in your browser (supports 2FA / Authenticator app):
+    </div>
+    <div style="margin-bottom:4px;font-size:11.5px;color:var(--fg-dim);">OAuth App Client ID (Device Flow):</div>
+    <input class="input-sm" id="ghClientId" value="${esc(ghStatus.clientId || '')}" placeholder="Ov23li..." />
+    <button class="btn-sm" id="ghStartDevice" style="width:100%;margin-bottom:10px;">Continue with GitHub (Browser + 2FA)</button>
+    <div id="ghDeviceArea"></div>
+    <div style="border-top:1px solid var(--border);margin:10px 0 8px 0;padding-top:8px;">
+      <div style="font-size:11.5px;color:var(--fg-dim);margin-bottom:4px;">Or paste Personal Access Token (<code>repo</code> scope):</div>
+      <div style="display:flex;gap:6px;">
+        <input class="input-sm" id="ghPatInput" type="password" style="margin-bottom:0;flex:1;" placeholder="ghp_..." />
+        <button class="btn-sec" id="ghPatSave">Save</button>
+      </div>
+    </div>
+  `);
+
+  let pollTimer = null;
+  const oldClose = closeModal;
+  document.getElementById('modalClose').onclick = () => { clearInterval(pollTimer); oldClose(); };
+
+  document.getElementById('ghPatSave').onclick = async () => {
+    const token = document.getElementById('ghPatInput').value.trim();
+    if (!token) return;
+    try {
+      await api('/api/github/pat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token })
+      });
+      await refreshGitHubStatus();
+      toast('Signed in as @' + (ghStatus.login || 'GitHub'));
+      closeModal();
+      if (onAuthed) onAuthed();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  document.getElementById('ghStartDevice').onclick = async () => {
+    const clientId = document.getElementById('ghClientId').value.trim();
+    try {
+      const dev = await api('/api/github/device/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId })
+      });
+      const area = document.getElementById('ghDeviceArea');
+      area.innerHTML = `
+        <div style="font-size:12px;color:var(--fg);margin-top:4px;">Enter this code on GitHub:</div>
+        <div class="gh-code-box" id="ghUserCode" title="Click to copy">${esc(dev.userCode)}</div>
+        <div style="font-size:11.5px;color:var(--fg-dim);text-align:center;">Waiting for authorization in browser...</div>
+      `;
+      document.getElementById('ghUserCode').onclick = () => {
+        navigator.clipboard.writeText(dev.userCode);
+        toast('Copied code ' + dev.userCode);
+      };
+      navigator.clipboard.writeText(dev.userCode).catch(() => {});
+
+      const intervalMs = Math.max(5000, (dev.interval || 5) * 1000);
+      clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {
+        try {
+          const p = await api('/api/github/device/poll', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clientId: dev.clientId, deviceCode: dev.deviceCode })
+          });
+          if (!p.pending) {
+            clearInterval(pollTimer);
+            await refreshGitHubStatus();
+            toast('Signed in as @' + (p.login || 'GitHub'));
+            closeModal();
+            if (onAuthed) onAuthed();
+          }
+        } catch (err) {
+          clearInterval(pollTimer);
+          toast(err.message, true);
+        }
+      }, intervalMs);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+}
+document.getElementById('sbAccount').onclick = () => openAccountModal();
+
 async function openPublishModal() {
   if (!state) return;
-  openModal('Publish to GitHub', `<div style="color:var(--fg-dim);">Checking GitHub credentials...</div>`);
-  let gh = { hasToken: false, login: '' };
-  try { gh = await api('/api/github/status'); } catch (_) {}
-
-  const authHtml = gh.hasToken
-    ? `<div style="margin-bottom:10px;padding:6px 8px;background:rgba(115,201,145,0.1);border:1px solid rgba(115,201,145,0.35);border-radius:3px;color:var(--add);font-size:12px;">
-         ✓ GitHub connected${gh.login ? ` as <b>@${esc(gh.login)}</b>` : ''}
-       </div>`
-    : `<div style="margin-bottom:4px;color:var(--fg-dim);">GitHub Token (repo scope):</div>
-       <input class="input-sm" id="pubToken" type="password" placeholder="ghp_..." />`;
+  await refreshGitHubStatus();
+  if (!ghStatus.hasToken) {
+    openAccountModal(() => openPublishModal());
+    return;
+  }
 
   openModal('Publish to GitHub', `
-    ${authHtml}
+    <div class="gh-card">
+      ${ghStatus.avatar ? `<img class="gh-card-avatar" src="${esc(ghStatus.avatar)}" alt="" />` : ''}
+      <div style="flex:1;min-width:0;">
+        <div style="font-weight:600;color:var(--fg-bright);">${ghStatus.login ? '@' + esc(ghStatus.login) : 'GitHub Connected'}</div>
+        <div style="font-size:11px;color:var(--add);">● Ready to publish</div>
+      </div>
+    </div>
     <div style="margin-bottom:4px;color:var(--fg-dim);">Repository name:</div>
     <input class="input-sm" id="pubName" value="${esc(state.repoName)}" />
     <label style="display:flex;align-items:center;gap:6px;margin-bottom:12px;cursor:pointer;">
@@ -1273,10 +1412,8 @@ async function openPublishModal() {
   document.getElementById('pubGo').onclick = async () => {
     const name = document.getElementById('pubName').value.trim();
     const priv = document.getElementById('pubPriv').checked;
-    const tokEl = document.getElementById('pubToken');
-    const token = tokEl ? tokEl.value.trim() : '';
     closeModal();
-    await doAction('/api/publish', { name, private: priv, token }, `Published ${priv ? 'private' : 'public'} repo`);
+    await doAction('/api/publish', { name, private: priv }, `Published ${priv ? 'private' : 'public'} repo`);
   };
 }
 document.getElementById('sbPublish').onclick = openPublishModal;
@@ -1313,6 +1450,7 @@ toggleSection('hdrGraph', document.getElementById('graphScroll'));
 new EventSource('/api/events');
 window.addEventListener('focus', refresh);
 refresh();
+refreshGitHubStatus();
 </script>
 </body>
 </html>

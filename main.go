@@ -56,11 +56,22 @@ type RepoState struct {
 	RecentRepos []string     `json:"recentRepos"`
 }
 
+type AuthConfig struct {
+	ClientID  string `json:"clientId,omitempty"`
+	Token     string `json:"token,omitempty"`
+	Login     string `json:"login,omitempty"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+}
+
+const defaultGitHubClientID = "" // Optional: set your GitHub OAuth App Client ID (with Device Flow enabled)
+
 type App struct {
 	mu          sync.RWMutex
 	repoPath    string
 	recentRepos []string
 	configPath  string
+	authPath    string
+	auth        AuthConfig
 	clients     atomic.Int32
 	hadClient   atomic.Bool
 	exitTimerMu sync.Mutex
@@ -72,11 +83,14 @@ func newApp(initialPath string) *App {
 	cfgDir := filepath.Join(appData, "gitdock")
 	_ = os.MkdirAll(cfgDir, 0755)
 	cfgPath := filepath.Join(cfgDir, "recent.json")
+	authPath := filepath.Join(cfgDir, "auth.json")
 
 	a := &App{
 		configPath: cfgPath,
+		authPath:   authPath,
 	}
 	a.loadRecent()
+	a.loadAuth()
 
 	if initialPath != "" {
 		if abs, err := filepath.Abs(initialPath); err == nil {
@@ -109,6 +123,31 @@ func (a *App) loadRecent() {
 func (a *App) saveRecent() {
 	b, _ := json.MarshalIndent(a.recentRepos, "", "  ")
 	_ = os.WriteFile(a.configPath, b, 0644)
+}
+
+func (a *App) loadAuth() {
+	b, err := os.ReadFile(a.authPath)
+	if err != nil {
+		return
+	}
+	var ac AuthConfig
+	if json.Unmarshal(b, &ac) == nil {
+		a.auth = ac
+	}
+}
+
+func (a *App) saveAuth(ac AuthConfig) {
+	a.mu.Lock()
+	a.auth = ac
+	a.mu.Unlock()
+	b, _ := json.MarshalIndent(ac, "", "  ")
+	_ = os.WriteFile(a.authPath, b, 0600)
+}
+
+func (a *App) getAuth() AuthConfig {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.auth
 }
 
 func (a *App) setRepo(p string) {
@@ -396,34 +435,48 @@ func (a *App) cancelExit() {
 	}
 }
 
-func getGitHubToken(dir, override string) string {
+func (a *App) getGitHubToken(dir, override string) string {
 	if t := strings.TrimSpace(override); t != "" {
 		return t
 	}
-	// 1. Try gh auth token
+	if t := strings.TrimSpace(a.getAuth().Token); t != "" {
+		return t
+	}
+	// Fallback: gh CLI if user already authenticated with it
 	if out, _, err := runCmd(dir, "gh", "auth", "token"); err == nil {
 		if t := strings.TrimSpace(out); t != "" {
 			return t
 		}
 	}
-	// 2. Try Git Credential Manager (git credential fill)
-	cmd := exec.Command("git", "credential", "fill")
-	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if cmd.Run() == nil {
-		for _, line := range strings.Split(stdout.String(), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "password=") {
-				if t := strings.TrimPrefix(line, "password="); t != "" {
-					return t
-				}
-			}
-		}
-	}
 	return ""
+}
+
+func openBrowserURL(u string) {
+	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+}
+
+func githubFormPost(endpoint string, form map[string]string, out any) error {
+	vals := []string{}
+	for k, v := range form {
+		vals = append(vals, k+"="+strings.ReplaceAll(v, " ", "%20"))
+	}
+	req, err := http.NewRequest("POST", "https://github.com"+endpoint, strings.NewReader(strings.Join(vals, "&")))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "gitdock")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func githubAPI(method, endpoint, token string, body any, out any) (int, error) {
@@ -996,19 +1049,187 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/github/status", func(w http.ResponseWriter, r *http.Request) {
-		tok := getGitHubToken(app.getRepo(), "")
+		ac := app.getAuth()
+		cid := ac.ClientID
+		if cid == "" {
+			cid = os.Getenv("GITDOCK_CLIENT_ID")
+		}
+		if cid == "" {
+			cid = defaultGitHubClientID
+		}
+		tok := app.getGitHubToken(app.getRepo(), "")
 		if tok == "" {
-			writeJSON(w, 200, map[string]any{"ok": true, "hasToken": false, "login": ""})
+			writeJSON(w, 200, map[string]any{
+				"ok":       true,
+				"hasToken": false,
+				"login":    "",
+				"avatar":   "",
+				"clientId": cid,
+			})
+			return
+		}
+		if ac.Login != "" && ac.AvatarURL != "" && ac.Token == tok {
+			writeJSON(w, 200, map[string]any{
+				"ok":       true,
+				"hasToken": true,
+				"login":    ac.Login,
+				"avatar":   ac.AvatarURL,
+				"clientId": cid,
+			})
 			return
 		}
 		var user struct {
-			Login string `json:"login"`
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
 		}
 		if _, err := githubAPI("GET", "/user", tok, nil, &user); err != nil {
-			writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": "", "warn": err.Error()})
+			writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": "", "avatar": "", "clientId": cid, "warn": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": user.Login})
+		if ac.Token == tok {
+			ac.Login = user.Login
+			ac.AvatarURL = user.AvatarURL
+			app.saveAuth(ac)
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": user.Login, "avatar": user.AvatarURL, "clientId": cid})
+	})
+
+	mux.HandleFunc("/api/github/device/start", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ClientID string `json:"clientId"`
+		}
+		_ = decodeBody(r, &req)
+		ac := app.getAuth()
+		cid := strings.TrimSpace(req.ClientID)
+		if cid == "" {
+			cid = ac.ClientID
+		}
+		if cid == "" {
+			cid = os.Getenv("GITDOCK_CLIENT_ID")
+		}
+		if cid == "" {
+			cid = defaultGitHubClientID
+		}
+		if cid == "" {
+			writeErr(w, errors.New("Enter your GitHub OAuth App Client ID (Device Flow enabled)"))
+			return
+		}
+		var dev struct {
+			DeviceCode      string `json:"device_code"`
+			UserCode        string `json:"user_code"`
+			VerificationURI string `json:"verification_uri"`
+			ExpiresIn       int    `json:"expires_in"`
+			Interval        int    `json:"interval"`
+			Error           string `json:"error"`
+			ErrorDesc       string `json:"error_description"`
+		}
+		if err := githubFormPost("/login/device/code", map[string]string{
+			"client_id": cid,
+			"scope":     "repo",
+		}, &dev); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if dev.Error != "" {
+			writeErr(w, errors.New(dev.Error+": "+dev.ErrorDesc))
+			return
+		}
+		ac.ClientID = cid
+		app.saveAuth(ac)
+		if dev.VerificationURI != "" {
+			openBrowserURL(dev.VerificationURI)
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok":              true,
+			"clientId":        cid,
+			"deviceCode":      dev.DeviceCode,
+			"userCode":        dev.UserCode,
+			"verificationUri": dev.VerificationURI,
+			"interval":        dev.Interval,
+		})
+	})
+
+	mux.HandleFunc("/api/github/device/poll", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ClientID   string `json:"clientId"`
+			DeviceCode string `json:"deviceCode"`
+		}
+		if err := decodeBody(r, &req); err != nil {
+			writeErr(w, err)
+			return
+		}
+		var tokResp struct {
+			AccessToken string `json:"access_token"`
+			Error       string `json:"error"`
+			ErrorDesc   string `json:"error_description"`
+		}
+		if err := githubFormPost("/login/oauth/access_token", map[string]string{
+			"client_id":   req.ClientID,
+			"device_code": req.DeviceCode,
+			"grant_type":  "urn:ietf:params:oauth:grant-type:device_code",
+		}, &tokResp); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if tokResp.AccessToken == "" {
+			writeJSON(w, 200, map[string]any{"ok": true, "pending": true, "error": tokResp.Error})
+			return
+		}
+		var user struct {
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
+		}
+		_, _ = githubAPI("GET", "/user", tokResp.AccessToken, nil, &user)
+		app.saveAuth(AuthConfig{
+			ClientID:  req.ClientID,
+			Token:     tokResp.AccessToken,
+			Login:     user.Login,
+			AvatarURL: user.AvatarURL,
+		})
+		writeJSON(w, 200, map[string]any{
+			"ok":      true,
+			"pending": false,
+			"login":   user.Login,
+			"avatar":  user.AvatarURL,
+		})
+	})
+
+	mux.HandleFunc("/api/github/pat", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+		}
+		if err := decodeBody(r, &req); err != nil {
+			writeErr(w, err)
+			return
+		}
+		tok := strings.TrimSpace(req.Token)
+		if tok == "" {
+			writeErr(w, errors.New("token is required"))
+			return
+		}
+		var user struct {
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
+		}
+		if _, err := githubAPI("GET", "/user", tok, nil, &user); err != nil {
+			writeErr(w, err)
+			return
+		}
+		ac := app.getAuth()
+		ac.Token = tok
+		ac.Login = user.Login
+		ac.AvatarURL = user.AvatarURL
+		app.saveAuth(ac)
+		writeJSON(w, 200, map[string]any{"ok": true, "login": user.Login, "avatar": user.AvatarURL})
+	})
+
+	mux.HandleFunc("/api/github/logout", func(w http.ResponseWriter, r *http.Request) {
+		ac := app.getAuth()
+		ac.Token = ""
+		ac.Login = ""
+		ac.AvatarURL = ""
+		app.saveAuth(ac)
+		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 
 	mux.HandleFunc("/api/publish", func(w http.ResponseWriter, r *http.Request) {
@@ -1022,9 +1243,9 @@ func main() {
 			return
 		}
 		repo := app.getRepo()
-		tok := getGitHubToken(repo, req.Token)
+		tok := app.getGitHubToken(repo, req.Token)
 		if tok == "" {
-			writeErr(w, errors.New("GitHub token not found — paste a PAT or run `gh auth login`"))
+			writeErr(w, errors.New("Sign in to GitHub first"))
 			return
 		}
 
