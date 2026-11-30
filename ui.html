@@ -1302,11 +1302,9 @@ async function openAccountModal(onAuthed) {
   }
 
   openModal('Sign in to GitHub', `
-    <div style="font-size:12px;color:var(--fg-dim);margin-bottom:8px;">
-      Authorize in your browser (supports 2FA / Authenticator app):
+    <div style="font-size:12px;color:var(--fg-dim);margin-bottom:10px;">
+      Authorize in your browser via GitHub (supports 2FA / Authenticator app):
     </div>
-    <div style="margin-bottom:4px;font-size:11.5px;color:var(--fg-dim);">OAuth App Client ID (Device Flow):</div>
-    <input class="input-sm" id="ghClientId" value="${esc(ghStatus.clientId || '')}" placeholder="Ov23li..." />
     <button class="btn-sm" id="ghStartDevice" style="width:100%;margin-bottom:10px;">Continue with GitHub (Browser + 2FA)</button>
     <div id="ghDeviceArea"></div>
     <div style="border-top:1px solid var(--border);margin:10px 0 8px 0;padding-top:8px;">
@@ -1339,16 +1337,19 @@ async function openAccountModal(onAuthed) {
   };
 
   document.getElementById('ghStartDevice').onclick = async () => {
-    const clientId = document.getElementById('ghClientId').value.trim();
+    const btn = document.getElementById('ghStartDevice');
+    btn.disabled = true;
+    btn.textContent = 'Opening GitHub...';
     try {
       const dev = await api('/api/github/device/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId })
+        body: JSON.stringify({})
       });
+      btn.style.display = 'none';
       const area = document.getElementById('ghDeviceArea');
       area.innerHTML = `
-        <div style="font-size:12px;color:var(--fg);margin-top:4px;">Enter this code on GitHub:</div>
+        <div style="font-size:12px;color:var(--fg);margin-top:4px;">Paste this code on GitHub (already copied):</div>
         <div class="gh-code-box" id="ghUserCode" title="Click to copy">${esc(dev.userCode)}</div>
         <div style="font-size:11.5px;color:var(--fg-dim);text-align:center;">Waiting for authorization in browser...</div>
       `;
@@ -1358,14 +1359,14 @@ async function openAccountModal(onAuthed) {
       };
       navigator.clipboard.writeText(dev.userCode).catch(() => {});
 
-      const intervalMs = Math.max(5000, (dev.interval || 5) * 1000);
+      const intervalMs = Math.max(3000, (dev.interval || 3) * 1000);
       clearInterval(pollTimer);
       pollTimer = setInterval(async () => {
         try {
           const p = await api('/api/github/device/poll', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ clientId: dev.clientId, deviceCode: dev.deviceCode })
+            body: JSON.stringify({ mode: dev.mode || '', clientId: dev.clientId || '', deviceCode: dev.deviceCode || '' })
           });
           if (!p.pending) {
             clearInterval(pollTimer);
@@ -1380,6 +1381,8 @@ async function openAccountModal(onAuthed) {
         }
       }, intervalMs);
     } catch (e) {
+      btn.disabled = false;
+      btn.textContent = 'Continue with GitHub (Browser + 2FA)';
       toast(e.message, true);
     }
   };

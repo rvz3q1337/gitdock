@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -449,6 +450,17 @@ func (a *App) getGitHubToken(dir, override string) string {
 		}
 	}
 	return ""
+}
+
+type syncBufWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *syncBufWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
 }
 
 func openBrowserURL(u string) {
@@ -1111,7 +1123,48 @@ func main() {
 			cid = defaultGitHubClientID
 		}
 		if cid == "" {
-			writeErr(w, errors.New("Enter your GitHub OAuth App Client ID (Device Flow enabled)"))
+			// Native GitHub CLI browser OAuth flow (zero Client ID setup)
+			if _, err := exec.LookPath("gh"); err != nil {
+				writeErr(w, errors.New("Install GitHub CLI (`winget install GitHub.cli`) or paste a PAT below"))
+				return
+			}
+			cmd := exec.Command("gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "repo")
+			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+			cmd.Stdin = strings.NewReader("\n")
+			var buf bytes.Buffer
+			var bufMu sync.Mutex
+			pw := &syncBufWriter{mu: &bufMu, buf: &buf}
+			cmd.Stdout = pw
+			cmd.Stderr = pw
+			if err := cmd.Start(); err != nil {
+				writeErr(w, err)
+				return
+			}
+			go func() { _ = cmd.Wait() }()
+
+			re := regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`)
+			var userCode string
+			for i := 0; i < 30; i++ {
+				time.Sleep(150 * time.Millisecond)
+				bufMu.Lock()
+				txt := buf.String()
+				bufMu.Unlock()
+				if m := re.FindString(txt); m != "" {
+					userCode = m
+					break
+				}
+			}
+			if userCode == "" {
+				writeErr(w, errors.New("Could not read one-time code from gh auth login"))
+				return
+			}
+			writeJSON(w, 200, map[string]any{
+				"ok":              true,
+				"mode":            "gh",
+				"userCode":        userCode,
+				"verificationUri": "https://github.com/login/device",
+				"interval":        3,
+			})
 			return
 		}
 		var dev struct {
@@ -1141,6 +1194,7 @@ func main() {
 		}
 		writeJSON(w, 200, map[string]any{
 			"ok":              true,
+			"mode":            "oauth",
 			"clientId":        cid,
 			"deviceCode":      dev.DeviceCode,
 			"userCode":        dev.UserCode,
@@ -1151,11 +1205,37 @@ func main() {
 
 	mux.HandleFunc("/api/github/device/poll", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Mode       string `json:"mode"`
 			ClientID   string `json:"clientId"`
 			DeviceCode string `json:"deviceCode"`
 		}
 		if err := decodeBody(r, &req); err != nil {
 			writeErr(w, err)
+			return
+		}
+		if req.Mode == "gh" {
+			out, _, err := runCmd(app.getRepo(), "gh", "auth", "token")
+			tok := strings.TrimSpace(out)
+			if err != nil || tok == "" {
+				writeJSON(w, 200, map[string]any{"ok": true, "pending": true})
+				return
+			}
+			var user struct {
+				Login     string `json:"login"`
+				AvatarURL string `json:"avatar_url"`
+			}
+			_, _ = githubAPI("GET", "/user", tok, nil, &user)
+			ac := app.getAuth()
+			ac.Token = tok
+			ac.Login = user.Login
+			ac.AvatarURL = user.AvatarURL
+			app.saveAuth(ac)
+			writeJSON(w, 200, map[string]any{
+				"ok":      true,
+				"pending": false,
+				"login":   user.Login,
+				"avatar":  user.AvatarURL,
+			})
 			return
 		}
 		var tokResp struct {
