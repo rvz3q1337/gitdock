@@ -1,3 +1,3 @@
-module gk-panel
+module gitdock
 
 go 1.22

@@ -209,39 +209,49 @@
 
   /* Commit box */
   .commit-box { padding: 4px 12px 8px 12px; display: flex; flex-direction: column; gap: 6px; }
-  .commit-input-wrap { position: relative; display: flex; align-items: center; }
   .commit-input {
     width: 100%; min-height: 26px; max-height: 92px; resize: none;
     background: var(--bg-elev); color: var(--fg);
     border: 1px solid var(--border-input); border-radius: 2px;
-    padding: 3px 28px 3px 6px; font-family: var(--font); font-size: 13px; line-height: 18px;
+    padding: 3px 6px; font-family: var(--font); font-size: 13px; line-height: 18px;
     outline: none; overflow-y: auto;
   }
   .commit-input:focus { border-color: var(--accent); }
   .commit-input::placeholder { color: #8c8c8c; }
-  .ai-sparkle-btn {
-    position: absolute; right: 4px; top: 3px;
-    width: 20px; height: 20px; border: none; border-radius: 3px;
-    background: transparent; color: var(--fg-dim); cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; padding: 0;
+
+  /* Inline Commit Details (GitLens / VS Code Graph style) */
+  .commit-details {
+    background: #1c1c1c;
+    border-left: 2px solid var(--accent);
+    margin: 0 0 2px 18px;
+    padding: 6px 8px 6px 10px;
+    font-size: 12px;
   }
-  .ai-sparkle-btn:hover { background: var(--bg-hover); color: #ffd700; }
-  .ai-sparkle-btn.loading { opacity: 0.5; pointer-events: none; }
-  .mcp-pill-btn {
-    height: 20px; padding: 0 6px; border-radius: 3px;
-    background: rgba(55,148,255,0.14); border: 1px solid rgba(55,148,255,0.4);
-    color: var(--blue-graph); font-size: 11px; font-weight: 600;
-    cursor: pointer; display: inline-flex; align-items: center; gap: 3px;
-    margin-right: 2px;
+  .cd-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    color: var(--fg-dim); margin-bottom: 4px; flex-wrap: wrap;
   }
-  .mcp-pill-btn:hover { background: rgba(55,148,255,0.26); color: #fff; }
-  .mcp-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px;
-    background: var(--bg-elev); margin-bottom: 6px;
+  .cd-sha {
+    font-family: var(--mono); font-size: 11px; color: var(--blue-graph);
+    background: rgba(55,148,255,0.12); padding: 0 5px; border-radius: 3px; cursor: pointer;
   }
-  .mcp-row-name { font-size: 13px; font-weight: 600; color: var(--fg-bright); }
-  .mcp-row-sub { font-size: 11px; color: var(--fg-dim); }
+  .cd-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0 6px 0; }
+  .cd-btn {
+    background: #2a2d2e; border: 1px solid #3c3c3c; color: var(--fg);
+    font-size: 11px; padding: 1px 6px; border-radius: 3px; cursor: pointer;
+  }
+  .cd-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .cd-btn.danger:hover { background: #a1260d; border-color: #a1260d; color: #fff; }
+  .cd-msg {
+    color: var(--fg); white-space: pre-wrap; word-break: break-word;
+    margin-bottom: 6px; line-height: 1.35; font-size: 12px;
+  }
+  .cd-files { display: flex; flex-direction: column; }
+  .cd-file {
+    height: 21px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 4px; border-radius: 3px; cursor: pointer;
+  }
+  .cd-file:hover { background: var(--bg-hover); }
 
   .commit-btn-wrap { position: relative; display: flex; width: 100%; height: 28px; }
   .commit-btn {
@@ -351,6 +361,19 @@
   .sb-item:hover { background: rgba(255,255,255,0.08); color: var(--fg-bright); }
   .sb-item .codicon { font-size: 13px; }
   .sb-publish { color: var(--add); font-weight: 600; }
+  .gh-avatar { width: 14px; height: 14px; border-radius: 50%; object-fit: cover; }
+  .gh-card {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; background: var(--bg-elev); border: 1px solid var(--border);
+    border-radius: 4px; margin-bottom: 10px;
+  }
+  .gh-card-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+  .gh-code-box {
+    font-family: var(--mono); font-size: 20px; font-weight: 700; letter-spacing: 0.12em;
+    text-align: center; padding: 10px; margin: 8px 0;
+    background: var(--bg); border: 1px solid var(--accent); border-radius: 4px;
+    color: var(--fg-bright); cursor: pointer; user-select: text;
+  }
 
   /* Context & Dropdown Menus */
   .menu {
@@ -457,7 +480,6 @@
       <span class="codicon codicon-chevron-right proj-arrow"></span>
     </button>
     <div class="topbar-actions">
-      <button class="mcp-pill-btn" id="btnMCP" title="1-Click Connect AI (MCP)">MCP</button>
       <button class="icon-btn" id="btnPickRepo" title="Add / Open Repository Folder"><span class="codicon codicon-folder-opened"></span></button>
       <button class="icon-btn" id="btnRefresh" title="Refresh"><span class="codicon codicon-refresh"></span></button>
       <button class="icon-btn" id="btnMoreTop" title="More Actions..."><span class="codicon codicon-ellipsis"></span></button>
@@ -502,12 +524,7 @@
         </div>
 
         <div class="commit-box" id="commitBox">
-          <div class="commit-input-wrap">
-            <textarea class="commit-input" id="commitMsg" rows="1" placeholder="Message (Ctrl+Enter to commit)"></textarea>
-            <button class="ai-sparkle-btn" id="btnAICommit" title="Generate Commit Message (Ollama / CLI / Local)">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l1.4 3.6L13 6l-3.6 1.4L8 11 6.6 7.4 3 6l3.6-1.4L8 1zm4.5 8l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8zM3.5 10l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5.5-1.3z"/></svg>
-            </button>
-          </div>
+          <textarea class="commit-input" id="commitMsg" rows="1" placeholder="Message (Ctrl+Enter to commit)"></textarea>
           <div class="commit-btn-wrap">
             <button class="commit-btn" id="btnCommit"><span class="codicon codicon-check"></span> Commit</button>
             <button class="commit-split" id="btnCommitMenu" title="More Commit Actions"><span class="codicon codicon-chevron-down"></span></button>
@@ -578,6 +595,7 @@
     <div class="sb-right">
       <div class="sb-item" id="sbStash" title="Stash Changes">Stash</div>
       <div class="sb-item" id="sbPop" title="Pop Latest Stash">Pop</div>
+      <div class="sb-item" id="sbAccount" title="GitHub Account">Sign in</div>
     </div>
   </div>
 </div>
@@ -601,6 +619,8 @@
 <script>
 let state = null;
 let selectedSha = null;
+let expandedSha = null;
+const commitDetailsCache = {};
 const menu = document.getElementById('ctxMenu');
 
 async function api(url, opts) {
@@ -782,10 +802,23 @@ function renderGraph() {
       </div>
       ${refBadges ? `<div class="label-container">${refBadges}</div>` : ''}
     `;
-    row.onclick = () => {
+    row.onclick = async () => {
       selectedSha = c.sha;
+      if (expandedSha === c.sha) {
+        expandedSha = null;
+        renderGraph();
+        return;
+      }
+      expandedSha = c.sha;
       renderGraph();
-      openCommitDiff(c.sha, c.short + ' — ' + c.subject);
+      if (!commitDetailsCache[c.sha]) {
+        try {
+          commitDetailsCache[c.sha] = await api(`/api/commit/files?sha=${encodeURIComponent(c.sha)}`);
+          if (expandedSha === c.sha) renderGraph();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      }
     };
     row.oncontextmenu = (e) => {
       e.preventDefault();
@@ -797,11 +830,60 @@ function renderGraph() {
         { label: `Reset Hard to ${c.short}`, danger: true, fn: () => confirmAction(`Hard reset to ${c.short}? Uncommitted changes will be lost.`, () => doAction('/api/reset', { sha: c.sha, mode: 'hard' }, `Reset --hard to ${c.short}`)) },
         { sep: true },
         { label: `Checkout ${c.short}`, fn: () => doAction('/api/checkout', { ref: c.sha }, `Checked out ${c.short}`) },
-        { label: `View Diff`, fn: () => openCommitDiff(c.sha, c.short + ' — ' + c.subject) },
+        { label: `View Full Patch`, fn: () => openCommitDiff(c.sha, c.short + ' — ' + c.subject) },
         { label: `Copy SHA (${c.short})`, fn: () => { navigator.clipboard.writeText(c.sha); toast('Copied ' + c.short); } },
       ]);
     };
     el.appendChild(row);
+
+    if (expandedSha === c.sha) {
+      const det = document.createElement('div');
+      det.className = 'commit-details';
+      const info = commitDetailsCache[c.sha];
+      if (!info) {
+        det.innerHTML = '<div style="color:var(--fg-dim);">Loading commit details...</div>';
+      } else {
+        const filesHtml = (info.files || []).map(f => {
+          const [sym, col] = extBadge(f.name);
+          const iconHtml = sym
+            ? `<span class="file-ext" style="color:${col}">${sym}</span>`
+            : `<span class="codicon codicon-file" style="font-size:13px;width:16px;color:#8b8b8b;flex-shrink:0;"></span>`;
+          const stClass = 'st-' + (f.status[0] || 'M');
+          return `
+            <div class="cd-file" data-file-path="${esc(f.path)}" title="${esc(f.path)}">
+              <div class="file-left">${iconHtml}<span class="file-name">${esc(f.name)}</span><span class="file-dir">${esc(f.dir)}</span></div>
+              <span class="status-letter ${stClass}">${esc(f.status)}</span>
+            </div>
+          `;
+        }).join('') || '<div style="color:var(--fg-dim);">No changed files</div>';
+
+        det.innerHTML = `
+          <div class="cd-meta">
+            <span><span class="cd-sha" title="Copy SHA">${esc(info.short)}</span> · ${esc(info.author)}</span>
+            <span>${esc(info.relDate)}</span>
+          </div>
+          <div class="cd-msg">${esc(info.fullMessage)}</div>
+          <div class="cd-actions">
+            <button class="cd-btn" data-act="soft" title="Keep changes staged">Reset Soft</button>
+            <button class="cd-btn" data-act="mixed" title="Keep changes unstaged">Mixed</button>
+            <button class="cd-btn danger" data-act="hard" title="Discard all changes">Hard</button>
+            <button class="cd-btn" data-act="checkout">Checkout</button>
+            <button class="cd-btn" data-act="patch">Patch</button>
+          </div>
+          <div class="cd-files">${filesHtml}</div>
+        `;
+        det.querySelector('.cd-sha').onclick = () => { navigator.clipboard.writeText(c.sha); toast('Copied ' + info.short); };
+        det.querySelector('[data-act="soft"]').onclick = () => doAction('/api/reset', { sha: c.sha, mode: 'soft' }, `Reset --soft to ${info.short}`);
+        det.querySelector('[data-act="mixed"]').onclick = () => doAction('/api/reset', { sha: c.sha, mode: 'mixed' }, `Reset --mixed to ${info.short}`);
+        det.querySelector('[data-act="hard"]').onclick = () => confirmAction(`Hard reset to ${info.short}? Uncommitted changes will be lost.`, () => doAction('/api/reset', { sha: c.sha, mode: 'hard' }, `Reset --hard to ${info.short}`));
+        det.querySelector('[data-act="checkout"]').onclick = () => doAction('/api/checkout', { ref: c.sha }, `Checked out ${info.short}`);
+        det.querySelector('[data-act="patch"]').onclick = () => openCommitDiff(c.sha, info.short + ' — ' + c.subject);
+        det.querySelectorAll('.cd-file').forEach(fe => {
+          fe.onclick = () => openCommitFileDiff(c.sha, fe.getAttribute('data-file-path'), info.short);
+        });
+      }
+      el.appendChild(det);
+    }
     activeLanes = dedup;
   }
 }
@@ -905,6 +987,13 @@ async function openCommitDiff(sha, title) {
   try {
     const res = await api(`/api/diff?sha=${encodeURIComponent(sha)}`);
     openModal(title, `<pre class="diff-pre">${formatDiff(res.diff)}</pre>`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function openCommitFileDiff(sha, p, shortSha) {
+  try {
+    const res = await api(`/api/diff?sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(p)}`);
+    openModal(`${p} (${shortSha})`, `<pre class="diff-pre">${formatDiff(res.diff)}</pre>`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1023,72 +1112,6 @@ async function commit(amend = false, push = false) {
   commitInput.value = '';
   resizeCommitInput();
 }
-document.getElementById('btnAICommit').onclick = async () => {
-  const btn = document.getElementById('btnAICommit');
-  btn.classList.add('loading');
-  try {
-    const res = await api('/api/ai/commit', { method: 'POST' });
-    commitInput.value = res.message;
-    resizeCommitInput();
-    commitInput.focus();
-    toast('Generated via ' + res.source);
-  } catch (e) {
-    toast(e.message, true);
-  } finally {
-    btn.classList.remove('loading');
-  }
-};
-
-async function openMCPModal() {
-  openModal('Connect AI Assistants (MCP)', '<div style="color:var(--fg-dim);">Scanning installed AI apps...</div>');
-  try {
-    const res = await api('/api/mcp/clients');
-    renderMCPModal(res.clients || []);
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
-function renderMCPModal(clients) {
-  const rows = clients.map(c => `
-    <div class="mcp-row">
-      <div>
-        <div class="mcp-row-name">${esc(c.name)} ${c.appExists ? '' : '<span style="font-size:10px;color:var(--fg-dim);font-weight:400;">(not detected)</span>'}</div>
-        <div class="mcp-row-sub">${c.connected ? '<span style="color:var(--add);">● Connected</span>' : 'Not connected'}</div>
-      </div>
-      <button class="${c.connected ? 'btn-sec' : 'btn-sm'}" data-mcp-id="${esc(c.id)}" data-mcp-rm="${c.connected ? '1' : '0'}">
-        ${c.connected ? 'Disconnect' : 'Connect'}
-      </button>
-    </div>
-  `).join('');
-
-  openModal('Connect AI Assistants (MCP)', `
-    <div style="font-size:12px;color:var(--fg-dim);margin-bottom:10px;">
-      1-click installs <b>gk-panel</b> as an MCP server (<code>git_status</code>, <code>git_diff</code>, <code>git_commit</code>, <code>git_reset</code>, <code>github_publish_private</code>).
-    </div>
-    ${rows}
-  `);
-
-  document.querySelectorAll('[data-mcp-id]').forEach(btn => {
-    btn.onclick = async () => {
-      const id = btn.getAttribute('data-mcp-id');
-      const remove = btn.getAttribute('data-mcp-rm') === '1';
-      try {
-        const res = await api('/api/mcp/install', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, remove })
-        });
-        renderMCPModal(res.clients || []);
-        toast(remove ? 'Disconnected ' + id : 'Connected ' + id + ' (restart AI app to load)');
-      } catch (e) {
-        toast(e.message, true);
-      }
-    };
-  });
-}
-document.getElementById('btnMCP').onclick = openMCPModal;
-
 document.getElementById('btnCommit').onclick = () => commit(false, false);
 document.getElementById('btnQuickCommit').onclick = () => commit(false, false);
 commitInput.addEventListener('keydown', (e) => {
@@ -1239,21 +1262,152 @@ async function openFolderPicker(startPath = '') {
   await loadDir(curPath);
 }
 
+let ghStatus = { hasToken: false, login: '', avatar: '', clientId: '' };
+
+async function refreshGitHubStatus() {
+  try {
+    ghStatus = await api('/api/github/status');
+  } catch (_) {}
+  const el = document.getElementById('sbAccount');
+  if (!el) return;
+  if (ghStatus.hasToken && ghStatus.login) {
+    const img = ghStatus.avatar ? `<img class="gh-avatar" src="${esc(ghStatus.avatar)}" alt="" />` : '';
+    el.innerHTML = `${img}<span>@${esc(ghStatus.login)}</span>`;
+  } else if (ghStatus.hasToken) {
+    el.textContent = 'GitHub ✓';
+  } else {
+    el.textContent = 'Sign in';
+  }
+}
+
+async function openAccountModal(onAuthed) {
+  await refreshGitHubStatus();
+  if (ghStatus.hasToken) {
+    openModal('GitHub Account', `
+      <div class="gh-card">
+        ${ghStatus.avatar ? `<img class="gh-card-avatar" src="${esc(ghStatus.avatar)}" alt="" />` : ''}
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:600;color:var(--fg-bright);">${ghStatus.login ? '@' + esc(ghStatus.login) : 'Authenticated'}</div>
+          <div style="font-size:11px;color:var(--add);">● Connected to GitHub</div>
+        </div>
+      </div>
+      <button class="btn-sec" id="ghLogoutBtn" style="width:100%;">Sign out</button>
+    `);
+    document.getElementById('ghLogoutBtn').onclick = async () => {
+      await doAction('/api/github/logout', {}, 'Signed out');
+      await refreshGitHubStatus();
+      closeModal();
+    };
+    return;
+  }
+
+  openModal('Sign in to GitHub', `
+    <div style="font-size:12px;color:var(--fg-dim);margin-bottom:10px;">
+      Authorize in your browser via GitHub (supports 2FA / Authenticator app):
+    </div>
+    <button class="btn-sm" id="ghStartDevice" style="width:100%;margin-bottom:10px;">Continue with GitHub (Browser + 2FA)</button>
+    <div id="ghDeviceArea"></div>
+    <div style="border-top:1px solid var(--border);margin:10px 0 8px 0;padding-top:8px;">
+      <div style="font-size:11.5px;color:var(--fg-dim);margin-bottom:4px;">Or paste Personal Access Token (<code>repo</code> scope):</div>
+      <div style="display:flex;gap:6px;">
+        <input class="input-sm" id="ghPatInput" type="password" style="margin-bottom:0;flex:1;" placeholder="ghp_..." />
+        <button class="btn-sec" id="ghPatSave">Save</button>
+      </div>
+    </div>
+  `);
+
+  let pollTimer = null;
+  const oldClose = closeModal;
+  document.getElementById('modalClose').onclick = () => { clearInterval(pollTimer); oldClose(); };
+
+  document.getElementById('ghPatSave').onclick = async () => {
+    const token = document.getElementById('ghPatInput').value.trim();
+    if (!token) return;
+    try {
+      await api('/api/github/pat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token })
+      });
+      await refreshGitHubStatus();
+      toast('Signed in as @' + (ghStatus.login || 'GitHub'));
+      closeModal();
+      if (onAuthed) onAuthed();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  document.getElementById('ghStartDevice').onclick = async () => {
+    const btn = document.getElementById('ghStartDevice');
+    btn.disabled = true;
+    btn.textContent = 'Opening GitHub...';
+    try {
+      const dev = await api('/api/github/device/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      btn.style.display = 'none';
+      const area = document.getElementById('ghDeviceArea');
+      area.innerHTML = `
+        <div style="font-size:12px;color:var(--fg);margin-top:4px;">Paste this code on GitHub (already copied):</div>
+        <div class="gh-code-box" id="ghUserCode" title="Click to copy">${esc(dev.userCode)}</div>
+        <div style="font-size:11.5px;color:var(--fg-dim);text-align:center;">
+          Waiting for authorization in browser...
+          <a href="${esc(dev.verificationUri || 'https://github.com/login/device')}" target="_blank" style="color:var(--blue-graph);text-decoration:none;margin-left:4px;">Open GitHub ↗</a>
+        </div>
+      `;
+      document.getElementById('ghUserCode').onclick = () => {
+        navigator.clipboard.writeText(dev.userCode);
+        toast('Copied code ' + dev.userCode);
+      };
+      navigator.clipboard.writeText(dev.userCode).catch(() => {});
+
+      const intervalMs = Math.max(3000, (dev.interval || 3) * 1000);
+      clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {
+        try {
+          const p = await api('/api/github/device/poll', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: dev.mode || '', clientId: dev.clientId || '', deviceCode: dev.deviceCode || '' })
+          });
+          if (!p.pending) {
+            clearInterval(pollTimer);
+            await refreshGitHubStatus();
+            toast('Signed in as @' + (p.login || 'GitHub'));
+            closeModal();
+            if (onAuthed) onAuthed();
+          }
+        } catch (err) {
+          clearInterval(pollTimer);
+          toast(err.message, true);
+        }
+      }, intervalMs);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = 'Continue with GitHub (Browser + 2FA)';
+      toast(e.message, true);
+    }
+  };
+}
+document.getElementById('sbAccount').onclick = () => openAccountModal();
+
 async function openPublishModal() {
   if (!state) return;
-  openModal('Publish to GitHub', `<div style="color:var(--fg-dim);">Checking GitHub credentials...</div>`);
-  let gh = { hasToken: false, login: '' };
-  try { gh = await api('/api/github/status'); } catch (_) {}
-
-  const authHtml = gh.hasToken
-    ? `<div style="margin-bottom:10px;padding:6px 8px;background:rgba(115,201,145,0.1);border:1px solid rgba(115,201,145,0.35);border-radius:3px;color:var(--add);font-size:12px;">
-         ✓ GitHub connected${gh.login ? ` as <b>@${esc(gh.login)}</b>` : ''}
-       </div>`
-    : `<div style="margin-bottom:4px;color:var(--fg-dim);">GitHub Token (repo scope):</div>
-       <input class="input-sm" id="pubToken" type="password" placeholder="ghp_..." />`;
+  await refreshGitHubStatus();
+  if (!ghStatus.hasToken) {
+    openAccountModal(() => openPublishModal());
+    return;
+  }
 
   openModal('Publish to GitHub', `
-    ${authHtml}
+    <div class="gh-card">
+      ${ghStatus.avatar ? `<img class="gh-card-avatar" src="${esc(ghStatus.avatar)}" alt="" />` : ''}
+      <div style="flex:1;min-width:0;">
+        <div style="font-weight:600;color:var(--fg-bright);">${ghStatus.login ? '@' + esc(ghStatus.login) : 'GitHub Connected'}</div>
+        <div style="font-size:11px;color:var(--add);">● Ready to publish</div>
+      </div>
+    </div>
     <div style="margin-bottom:4px;color:var(--fg-dim);">Repository name:</div>
     <input class="input-sm" id="pubName" value="${esc(state.repoName)}" />
     <label style="display:flex;align-items:center;gap:6px;margin-bottom:12px;cursor:pointer;">
@@ -1264,10 +1418,8 @@ async function openPublishModal() {
   document.getElementById('pubGo').onclick = async () => {
     const name = document.getElementById('pubName').value.trim();
     const priv = document.getElementById('pubPriv').checked;
-    const tokEl = document.getElementById('pubToken');
-    const token = tokEl ? tokEl.value.trim() : '';
     closeModal();
-    await doAction('/api/publish', { name, private: priv, token }, `Published ${priv ? 'private' : 'public'} repo`);
+    await doAction('/api/publish', { name, private: priv }, `Published ${priv ? 'private' : 'public'} repo`);
   };
 }
 document.getElementById('sbPublish').onclick = openPublishModal;
@@ -1304,6 +1456,7 @@ toggleSection('hdrGraph', document.getElementById('graphScroll'));
 new EventSource('/api/events');
 window.addEventListener('focus', refresh);
 refresh();
+refreshGitHubStatus();
 </script>
 </body>
 </html>

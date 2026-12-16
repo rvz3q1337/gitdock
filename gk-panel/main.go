@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,11 +57,22 @@ type RepoState struct {
 	RecentRepos []string     `json:"recentRepos"`
 }
 
+type AuthConfig struct {
+	ClientID  string `json:"clientId,omitempty"`
+	Token     string `json:"token,omitempty"`
+	Login     string `json:"login,omitempty"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+}
+
+const defaultGitHubClientID = "" // Optional: set your GitHub OAuth App Client ID (with Device Flow enabled)
+
 type App struct {
 	mu          sync.RWMutex
 	repoPath    string
 	recentRepos []string
 	configPath  string
+	authPath    string
+	auth        AuthConfig
 	clients     atomic.Int32
 	hadClient   atomic.Bool
 	exitTimerMu sync.Mutex
@@ -69,14 +81,17 @@ type App struct {
 
 func newApp(initialPath string) *App {
 	appData, _ := os.UserConfigDir()
-	cfgDir := filepath.Join(appData, "gk-panel")
+	cfgDir := filepath.Join(appData, "gitdock")
 	_ = os.MkdirAll(cfgDir, 0755)
 	cfgPath := filepath.Join(cfgDir, "recent.json")
+	authPath := filepath.Join(cfgDir, "auth.json")
 
 	a := &App{
 		configPath: cfgPath,
+		authPath:   authPath,
 	}
 	a.loadRecent()
+	a.loadAuth()
 
 	if initialPath != "" {
 		if abs, err := filepath.Abs(initialPath); err == nil {
@@ -109,6 +124,31 @@ func (a *App) loadRecent() {
 func (a *App) saveRecent() {
 	b, _ := json.MarshalIndent(a.recentRepos, "", "  ")
 	_ = os.WriteFile(a.configPath, b, 0644)
+}
+
+func (a *App) loadAuth() {
+	b, err := os.ReadFile(a.authPath)
+	if err != nil {
+		return
+	}
+	var ac AuthConfig
+	if json.Unmarshal(b, &ac) == nil {
+		a.auth = ac
+	}
+}
+
+func (a *App) saveAuth(ac AuthConfig) {
+	a.mu.Lock()
+	a.auth = ac
+	a.mu.Unlock()
+	b, _ := json.MarshalIndent(ac, "", "  ")
+	_ = os.WriteFile(a.authPath, b, 0600)
+}
+
+func (a *App) getAuth() AuthConfig {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.auth
 }
 
 func (a *App) setRepo(p string) {
@@ -396,34 +436,59 @@ func (a *App) cancelExit() {
 	}
 }
 
-func getGitHubToken(dir, override string) string {
+func (a *App) getGitHubToken(dir, override string) string {
 	if t := strings.TrimSpace(override); t != "" {
 		return t
 	}
-	// 1. Try gh auth token
+	if t := strings.TrimSpace(a.getAuth().Token); t != "" {
+		return t
+	}
+	// Fallback: gh CLI if user already authenticated with it
 	if out, _, err := runCmd(dir, "gh", "auth", "token"); err == nil {
 		if t := strings.TrimSpace(out); t != "" {
 			return t
 		}
 	}
-	// 2. Try Git Credential Manager (git credential fill)
-	cmd := exec.Command("git", "credential", "fill")
-	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if cmd.Run() == nil {
-		for _, line := range strings.Split(stdout.String(), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "password=") {
-				if t := strings.TrimPrefix(line, "password="); t != "" {
-					return t
-				}
-			}
-		}
-	}
 	return ""
+}
+
+type syncBufWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *syncBufWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func openBrowserURL(u string) {
+	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+}
+
+func githubFormPost(endpoint string, form map[string]string, out any) error {
+	vals := []string{}
+	for k, v := range form {
+		vals = append(vals, k+"="+strings.ReplaceAll(v, " ", "%20"))
+	}
+	req, err := http.NewRequest("POST", "https://github.com"+endpoint, strings.NewReader(strings.Join(vals, "&")))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "gitdock")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func githubAPI(method, endpoint, token string, body any, out any) (int, error) {
@@ -441,7 +506,7 @@ func githubAPI(method, endpoint, token string, body any, out any) (int, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", "gk-panel")
+	req.Header.Set("User-Agent", "gitdock")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -477,103 +542,13 @@ func githubAPI(method, endpoint, token string, body any, out any) (int, error) {
 	return resp.StatusCode, nil
 }
 
-func generateCommitMsg(repo string, st RepoState) (string, string) {
-	diff, _ := runGit(repo, "diff", "--cached")
-	if strings.TrimSpace(diff) == "" {
-		diff, _ = runGit(repo, "diff")
-	}
-	var files []string
-	for _, f := range st.Staged {
-		files = append(files, f.Status+":"+f.Path)
-	}
-	if len(files) == 0 {
-		for _, f := range st.Changes {
-			files = append(files, f.Status+":"+f.Path)
-		}
-	}
-	if len(files) == 0 {
-		return "", "no changes"
-	}
-	if len(diff) > 6000 {
-		diff = diff[:6000]
-	}
-	prompt := "Write a concise single-line Conventional Commit message (e.g. feat: ..., fix: ..., chore: ...) for these changes. Output ONLY the commit message, no quotes or markdown.\nFiles: " + strings.Join(files, ", ") + "\nDiff:\n" + diff
-
-	// 1. Try local Ollama
-	if resp, err := (&http.Client{Timeout: 1200 * time.Millisecond}).Get("http://127.0.0.1:11434/api/tags"); err == nil {
-		var tags struct {
-			Models []struct {
-				Name string `json:"name"`
-			} `json:"models"`
-		}
-		raw, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if json.Unmarshal(raw, &tags) == nil && len(tags.Models) > 0 {
-			model := tags.Models[0].Name
-			body, _ := json.Marshal(map[string]any{
-				"model":  model,
-				"prompt": prompt,
-				"stream": false,
-			})
-			if r2, err2 := (&http.Client{Timeout: 15 * time.Second}).Post("http://127.0.0.1:11434/api/generate", "application/json", bytes.NewReader(body)); err2 == nil {
-				var gen struct {
-					Response string `json:"response"`
-				}
-				b2, _ := io.ReadAll(r2.Body)
-				r2.Body.Close()
-				if json.Unmarshal(b2, &gen) == nil {
-					line := strings.TrimSpace(strings.Split(gen.Response, "\n")[0])
-					line = strings.Trim(line, "`\"'")
-					if line != "" {
-						return line, "ollama:" + model
-					}
-				}
-			}
-		}
-	}
-
-	// 2. Smart deterministic offline fallback (instant)
-	var names []string
-	allNew, allDel := true, true
-	srcList := st.Staged
-	if len(srcList) == 0 {
-		srcList = st.Changes
-	}
-	for i, f := range srcList {
-		if i < 3 {
-			names = append(names, f.Name)
-		}
-		if f.Status != "U" && f.Status != "A" {
-			allNew = false
-		}
-		if f.Status != "D" {
-			allDel = false
-		}
-	}
-	prefix := "chore"
-	if allNew {
-		prefix = "feat"
-	} else if allDel {
-		prefix = "refactor"
-	} else if strings.Contains(strings.ToLower(diff), "fix") || strings.Contains(strings.ToLower(diff), "err") {
-		prefix = "fix"
-	} else {
-		prefix = "update"
-	}
-	summary := strings.Join(names, ", ")
-	if len(srcList) > 3 {
-		summary += fmt.Sprintf(" (+%d files)", len(srcList)-3)
-	}
-	return fmt.Sprintf("%s: %s", prefix, summary), "local"
-}
-
 func launchEdgeApp(url string) {
 	candidates := []string{
 		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
 		filepath.Join(os.Getenv("ProgramFiles"), "Microsoft", "Edge", "Application", "msedge.exe"),
 		filepath.Join(os.Getenv("LocalAppData"), "Microsoft", "Edge", "Application", "msedge.exe"),
 	}
-	userData := filepath.Join(os.TempDir(), "gk-panel-edge")
+	userData := filepath.Join(os.TempDir(), "gitdock-edge")
 	for _, exe := range candidates {
 		if exe == "" {
 			continue
@@ -596,18 +571,9 @@ func launchEdgeApp(url string) {
 }
 
 func main() {
-	isMCP := false
 	initial := ""
-	for _, arg := range os.Args[1:] {
-		if arg == "--mcp" {
-			isMCP = true
-		} else if initial == "" {
-			initial = arg
-		}
-	}
-	if isMCP {
-		runMCPServer(initial)
-		return
+	if len(os.Args) > 1 {
+		initial = os.Args[1]
 	}
 	app := newApp(initial)
 
@@ -1038,54 +1004,313 @@ func main() {
 		writeJSON(w, 200, map[string]any{"ok": true, "state": app.collectState()})
 	})
 
-	mux.HandleFunc("/api/mcp/clients", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "clients": detectMCPClients()})
+	mux.HandleFunc("/api/commit/files", func(w http.ResponseWriter, r *http.Request) {
+		sha := strings.TrimSpace(r.URL.Query().Get("sha"))
+		if sha == "" {
+			writeErr(w, errors.New("sha is required"))
+			return
+		}
+		repo := app.getRepo()
+		metaOut, err := runGit(repo, "show", "-s", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%cr%x1f%B", sha)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		parts := strings.SplitN(strings.TrimRight(metaOut, "\r\n"), "\x1f", 6)
+		if len(parts) < 6 {
+			writeErr(w, errors.New("failed to parse commit metadata"))
+			return
+		}
+		treeOut, err := runGit(repo, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "-z", sha)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		files := []FileChange{}
+		toks := strings.Split(treeOut, "\x00")
+		for i := 0; i+1 < len(toks); i += 2 {
+			stCode := toks[i]
+			p := toks[i+1]
+			if stCode == "" || p == "" {
+				continue
+			}
+			if strings.HasPrefix(stCode, "R") || strings.HasPrefix(stCode, "C") {
+				if i+2 < len(toks) {
+					p = toks[i+2]
+					i++
+				}
+			}
+			name, dir := splitNameDir(p)
+			files = append(files, FileChange{
+				Path:   p,
+				Name:   name,
+				Dir:    dir,
+				Status: string(stCode[0]),
+			})
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok":          true,
+			"sha":         parts[0],
+			"short":       parts[1],
+			"author":      parts[2],
+			"email":       parts[3],
+			"relDate":     parts[4],
+			"fullMessage": strings.TrimSpace(parts[5]),
+			"files":       files,
+		})
 	})
 
-	mux.HandleFunc("/api/mcp/install", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/github/status", func(w http.ResponseWriter, r *http.Request) {
+		ac := app.getAuth()
+		cid := ac.ClientID
+		if cid == "" {
+			cid = os.Getenv("GITDOCK_CLIENT_ID")
+		}
+		if cid == "" {
+			cid = defaultGitHubClientID
+		}
+		tok := app.getGitHubToken(app.getRepo(), "")
+		if tok == "" {
+			writeJSON(w, 200, map[string]any{
+				"ok":       true,
+				"hasToken": false,
+				"login":    "",
+				"avatar":   "",
+				"clientId": cid,
+			})
+			return
+		}
+		if ac.Login != "" && ac.AvatarURL != "" && ac.Token == tok {
+			writeJSON(w, 200, map[string]any{
+				"ok":       true,
+				"hasToken": true,
+				"login":    ac.Login,
+				"avatar":   ac.AvatarURL,
+				"clientId": cid,
+			})
+			return
+		}
+		var user struct {
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
+		}
+		if _, err := githubAPI("GET", "/user", tok, nil, &user); err != nil {
+			writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": "", "avatar": "", "clientId": cid, "warn": err.Error()})
+			return
+		}
+		if ac.Token == tok {
+			ac.Login = user.Login
+			ac.AvatarURL = user.AvatarURL
+			app.saveAuth(ac)
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": user.Login, "avatar": user.AvatarURL, "clientId": cid})
+	})
+
+	mux.HandleFunc("/api/github/device/start", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ID     string `json:"id"`
-			Remove bool   `json:"remove"`
+			ClientID string `json:"clientId"`
+		}
+		_ = decodeBody(r, &req)
+		ac := app.getAuth()
+		cid := strings.TrimSpace(req.ClientID)
+		if cid == "" {
+			cid = ac.ClientID
+		}
+		if cid == "" {
+			cid = os.Getenv("GITDOCK_CLIENT_ID")
+		}
+		if cid == "" {
+			cid = defaultGitHubClientID
+		}
+		if cid == "" {
+			// Native GitHub CLI browser OAuth flow (zero Client ID setup)
+			if _, err := exec.LookPath("gh"); err != nil {
+				writeErr(w, errors.New("Install GitHub CLI (`winget install GitHub.cli`) or paste a PAT below"))
+				return
+			}
+			cmd := exec.Command("gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "repo")
+			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+			cmd.Stdin = strings.NewReader("\n")
+			var buf bytes.Buffer
+			var bufMu sync.Mutex
+			pw := &syncBufWriter{mu: &bufMu, buf: &buf}
+			cmd.Stdout = pw
+			cmd.Stderr = pw
+			if err := cmd.Start(); err != nil {
+				writeErr(w, err)
+				return
+			}
+			go func() { _ = cmd.Wait() }()
+
+			re := regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`)
+			var userCode string
+			for i := 0; i < 30; i++ {
+				time.Sleep(150 * time.Millisecond)
+				bufMu.Lock()
+				txt := buf.String()
+				bufMu.Unlock()
+				if m := re.FindString(txt); m != "" {
+					userCode = m
+					break
+				}
+			}
+			if userCode == "" {
+				writeErr(w, errors.New("Could not read one-time code from gh auth login"))
+				return
+			}
+			openBrowserURL("https://github.com/login/device")
+			writeJSON(w, 200, map[string]any{
+				"ok":              true,
+				"mode":            "gh",
+				"userCode":        userCode,
+				"verificationUri": "https://github.com/login/device",
+				"interval":        3,
+			})
+			return
+		}
+		var dev struct {
+			DeviceCode      string `json:"device_code"`
+			UserCode        string `json:"user_code"`
+			VerificationURI string `json:"verification_uri"`
+			ExpiresIn       int    `json:"expires_in"`
+			Interval        int    `json:"interval"`
+			Error           string `json:"error"`
+			ErrorDesc       string `json:"error_description"`
+		}
+		if err := githubFormPost("/login/device/code", map[string]string{
+			"client_id": cid,
+			"scope":     "repo",
+		}, &dev); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if dev.Error != "" {
+			writeErr(w, errors.New(dev.Error+": "+dev.ErrorDesc))
+			return
+		}
+		ac.ClientID = cid
+		app.saveAuth(ac)
+		if dev.VerificationURI != "" {
+			openBrowserURL(dev.VerificationURI)
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok":              true,
+			"mode":            "oauth",
+			"clientId":        cid,
+			"deviceCode":      dev.DeviceCode,
+			"userCode":        dev.UserCode,
+			"verificationUri": dev.VerificationURI,
+			"interval":        dev.Interval,
+		})
+	})
+
+	mux.HandleFunc("/api/github/device/poll", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Mode       string `json:"mode"`
+			ClientID   string `json:"clientId"`
+			DeviceCode string `json:"deviceCode"`
 		}
 		if err := decodeBody(r, &req); err != nil {
 			writeErr(w, err)
 			return
 		}
-		if err := installMCPClient(req.ID, req.Remove); err != nil {
+		if req.Mode == "gh" {
+			out, _, err := runCmd(app.getRepo(), "gh", "auth", "token")
+			tok := strings.TrimSpace(out)
+			if err != nil || tok == "" {
+				writeJSON(w, 200, map[string]any{"ok": true, "pending": true})
+				return
+			}
+			var user struct {
+				Login     string `json:"login"`
+				AvatarURL string `json:"avatar_url"`
+			}
+			_, _ = githubAPI("GET", "/user", tok, nil, &user)
+			ac := app.getAuth()
+			ac.Token = tok
+			ac.Login = user.Login
+			ac.AvatarURL = user.AvatarURL
+			app.saveAuth(ac)
+			writeJSON(w, 200, map[string]any{
+				"ok":      true,
+				"pending": false,
+				"login":   user.Login,
+				"avatar":  user.AvatarURL,
+			})
+			return
+		}
+		var tokResp struct {
+			AccessToken string `json:"access_token"`
+			Error       string `json:"error"`
+			ErrorDesc   string `json:"error_description"`
+		}
+		if err := githubFormPost("/login/oauth/access_token", map[string]string{
+			"client_id":   req.ClientID,
+			"device_code": req.DeviceCode,
+			"grant_type":  "urn:ietf:params:oauth:grant-type:device_code",
+		}, &tokResp); err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "clients": detectMCPClients()})
-	})
-
-	mux.HandleFunc("/api/ai/commit", func(w http.ResponseWriter, r *http.Request) {
-		st := app.collectState()
-		if !st.IsGitRepo {
-			writeErr(w, errors.New("not a git repository"))
-			return
-		}
-		msg, src := generateCommitMsg(app.getRepo(), st)
-		if msg == "" {
-			writeErr(w, errors.New("no changes to summarize"))
-			return
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": msg, "source": src})
-	})
-
-	mux.HandleFunc("/api/github/status", func(w http.ResponseWriter, r *http.Request) {
-		tok := getGitHubToken(app.getRepo(), "")
-		if tok == "" {
-			writeJSON(w, 200, map[string]any{"ok": true, "hasToken": false, "login": ""})
+		if tokResp.AccessToken == "" {
+			writeJSON(w, 200, map[string]any{"ok": true, "pending": true, "error": tokResp.Error})
 			return
 		}
 		var user struct {
-			Login string `json:"login"`
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
 		}
-		if _, err := githubAPI("GET", "/user", tok, nil, &user); err != nil {
-			writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": "", "warn": err.Error()})
+		_, _ = githubAPI("GET", "/user", tokResp.AccessToken, nil, &user)
+		app.saveAuth(AuthConfig{
+			ClientID:  req.ClientID,
+			Token:     tokResp.AccessToken,
+			Login:     user.Login,
+			AvatarURL: user.AvatarURL,
+		})
+		writeJSON(w, 200, map[string]any{
+			"ok":      true,
+			"pending": false,
+			"login":   user.Login,
+			"avatar":  user.AvatarURL,
+		})
+	})
+
+	mux.HandleFunc("/api/github/pat", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+		}
+		if err := decodeBody(r, &req); err != nil {
+			writeErr(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "hasToken": true, "login": user.Login})
+		tok := strings.TrimSpace(req.Token)
+		if tok == "" {
+			writeErr(w, errors.New("token is required"))
+			return
+		}
+		var user struct {
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
+		}
+		if _, err := githubAPI("GET", "/user", tok, nil, &user); err != nil {
+			writeErr(w, err)
+			return
+		}
+		ac := app.getAuth()
+		ac.Token = tok
+		ac.Login = user.Login
+		ac.AvatarURL = user.AvatarURL
+		app.saveAuth(ac)
+		writeJSON(w, 200, map[string]any{"ok": true, "login": user.Login, "avatar": user.AvatarURL})
+	})
+
+	mux.HandleFunc("/api/github/logout", func(w http.ResponseWriter, r *http.Request) {
+		ac := app.getAuth()
+		ac.Token = ""
+		ac.Login = ""
+		ac.AvatarURL = ""
+		app.saveAuth(ac)
+		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 
 	mux.HandleFunc("/api/publish", func(w http.ResponseWriter, r *http.Request) {
@@ -1099,9 +1324,9 @@ func main() {
 			return
 		}
 		repo := app.getRepo()
-		tok := getGitHubToken(repo, req.Token)
+		tok := app.getGitHubToken(repo, req.Token)
 		if tok == "" {
-			writeErr(w, errors.New("GitHub token not found — paste a PAT or run `gh auth login`"))
+			writeErr(w, errors.New("Sign in to GitHub first"))
 			return
 		}
 
@@ -1173,7 +1398,9 @@ func main() {
 		sha := r.URL.Query().Get("sha")
 		var out string
 		var err error
-		if sha != "" {
+		if sha != "" && p != "" {
+			out, err = runGit(repo, "show", "--patch", sha, "--", p)
+		} else if sha != "" {
 			out, err = runGit(repo, "show", "--stat", "--patch", sha)
 		} else if staged {
 			out, err = runGit(repo, "diff", "--cached", "--", p)

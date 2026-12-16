@@ -64,44 +64,24 @@ func TestGitWorkflowAndSpaces(t *testing.T) {
 	}
 }
 
-func TestGitHubAuthFromGCM(t *testing.T) {
-	tok := getGitHubToken(".", "")
-	if tok == "" {
-		t.Skip("no GitHub token in GCM/gh")
-	}
-	var user struct {
-		Login string `json:"login"`
-	}
-	if _, err := githubAPI("GET", "/user", tok, nil, &user); err != nil {
-		t.Fatalf("GitHub /user failed: %v", err)
-	}
-	if user.Login == "" {
-		t.Fatal("empty GitHub login")
-	}
-	t.Logf("Authenticated GitHub user via GCM: %s", user.Login)
-}
-
-func TestMCPToolsAndAICommit(t *testing.T) {
+func TestCommitFilesAndDiff(t *testing.T) {
 	dir := t.TempDir()
-	_, _ = runGit(dir, "init")
+	if _, err := runGit(dir, "init"); err != nil {
+		t.Fatal(err)
+	}
 	_, _ = runGit(dir, "config", "user.email", "test@example.com")
 	_, _ = runGit(dir, "config", "user.name", "Test")
-	_ = os.WriteFile(filepath.Join(dir, "app.go"), []byte("package main\n"), 0644)
-
-	app := newApp(dir)
-	st := app.collectState()
-	msg, src := generateCommitMsg(dir, st)
-	if msg == "" || src == "" {
-		t.Fatalf("expected non-empty commit msg, got %q (%q)", msg, src)
+	if err := os.WriteFile(filepath.Join(dir, "main.c"), []byte("int main(){return 0;}\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-
-	out, isErr := execMCPTool(app, "git_status", map[string]any{})
-	if isErr || out == "" {
-		t.Fatalf("git_status MCP failed: err=%v out=%s", isErr, out)
+	if _, err := runGit(dir, "add", "-A"); err != nil {
+		t.Fatal(err)
 	}
-
-	out, isErr = execMCPTool(app, "git_commit", map[string]any{"message": "feat: init"})
-	if isErr {
-		t.Fatalf("git_commit MCP failed: %s", out)
+	if _, err := runGit(dir, "commit", "-m", "root commit"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runGit(dir, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "-z", "HEAD")
+	if err != nil || out == "" {
+		t.Fatalf("diff-tree failed: err=%v out=%q", err, out)
 	}
 }
